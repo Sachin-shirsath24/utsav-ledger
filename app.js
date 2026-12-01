@@ -78,6 +78,39 @@ function escapeHtml(str) {
     .replace(/'/g, "&#039;");
 }
 
+function sanitizeSafeUrl(url, allowDataImage = true) {
+  if (!url || typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (allowDataImage && /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^assets\/img\/[A-Za-z0-9_.-]+(\?v=\d+)?$/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.href;
+    }
+  } catch (e) {}
+  return "";
+}
+
+function isAllowedImageFile(file, maxSizeMb = 8) {
+  if (!file) return false;
+  const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
+  if (!allowedTypes.includes((file.type || "").toLowerCase())) {
+    alert("⚠️ सुरक्षेसाठी फक्त JPG, PNG किंवा WEBP फोटो अपलोड करण्याची परवानगी आहे (SVG किंवा इतर फाइल्स बंद आहेत).");
+    return false;
+  }
+  if (file.size > maxSizeMb * 1024 * 1024) {
+    alert(`⚠️ फोटोची साईज ${maxSizeMb} MB पेक्षा कमी असावी.`);
+    return false;
+  }
+  return true;
+}
+
 function getLocalDateIso(dateObj = new Date()) {
   // Use Indian Standard Time (Asia/Kolkata, UTC+05:30)
   try {
@@ -114,6 +147,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   populateVolunteerDropdown();
   loadGallery();
   checkVolunteerAuthUI();
+  init3dAndSmoothScrollUI();
 
   // 2. NOW check if page was opened via WhatsApp Digital Receipt Link (?receipt=SJ-2027-0001)
   // Data is loaded, so verification lookup will succeed immediately!
@@ -330,9 +364,11 @@ function renderPublicVolunteers() {
     const totalAmount = volCollections.reduce((sum, c) => sum + c.amount, 0);
     const receiptCount = volCollections.length;
 
-    const photoHtml = v.photoUrl 
-      ? `<img src="${escapeHtml(v.photoUrl)}" alt="${escapeHtml(v.name)}" class="w-9 h-9 rounded-full object-cover border-2 border-orange-400 shadow-xs">`
-      : `<div class="w-9 h-9 rounded-full bg-gradient-to-br from-bhagwa-500 to-amber-600 text-white font-bold flex items-center justify-center text-xs shadow-xs border border-orange-300">${escapeHtml(v.name.charAt(0))}</div>`;
+    const safeVolPhoto = sanitizeSafeUrl(v.photoUrl, true);
+    const safeTel = String(v.phone || "").replace(/[^\d+]/g, "");
+    const photoHtml = safeVolPhoto
+      ? `<img src="${escapeHtml(safeVolPhoto)}" alt="${escapeHtml(v.name)}" class="w-9 h-9 rounded-full object-cover border-2 border-orange-400 shadow-xs">`
+      : `<div class="w-9 h-9 rounded-full bg-gradient-to-br from-bhagwa-500 to-amber-600 text-white font-bold flex items-center justify-center text-xs shadow-xs border border-orange-300">${escapeHtml((v.name || "U").charAt(0))}</div>`;
 
     const card = document.createElement("div");
     card.className = "bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs hover:border-orange-300 transition flex flex-col justify-between";
@@ -352,7 +388,7 @@ function renderPublicVolunteers() {
         </div>
 
         <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-          <a href="tel:${escapeHtml(v.phone)}" class="text-[11px] font-mono font-semibold text-slate-600 hover:text-bhagwa-700 flex items-center gap-1">
+          <a href="tel:${escapeHtml(safeTel)}" class="text-[11px] font-mono font-semibold text-slate-600 hover:text-bhagwa-700 flex items-center gap-1">
             <i data-lucide="phone" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(v.phone)}
           </a>
           <span class="font-extrabold text-emerald-700">₹${totalAmount.toLocaleString("en-IN")}</span>
@@ -541,19 +577,35 @@ function saveExpenses(recordToSync = null) {
 // 2. TAB SWITCHING LOGIC
 // -----------------------------------------------------------------------------
 function switchTab(tabName) {
-  document.querySelectorAll(".tab-view").forEach(el => el.classList.add("hidden"));
+  document.querySelectorAll(".tab-view").forEach(el => {
+    el.classList.add("hidden");
+    el.classList.remove("tab-enter-3d");
+  });
   document.querySelectorAll(".tab-btn").forEach(el => {
-    el.classList.remove("border-white", "text-white");
-    el.classList.add("border-transparent", "text-orange-200");
+    el.classList.remove("border-amber-400", "text-amber-100", "bg-white/10");
+    el.classList.add("border-transparent", "text-stone-300");
+  });
+  document.querySelectorAll(".mob-tab-btn").forEach(el => {
+    el.classList.remove("text-bhagwa-700", "bg-orange-50", "font-bold");
+    el.classList.add("text-slate-500", "font-semibold");
   });
 
   const activeView = document.getElementById(`view-${tabName}`);
   const activeTabBtn = document.getElementById(`tab-${tabName}`);
+  const activeMobBtn = document.getElementById(`mob-tab-${tabName}`);
 
-  if (activeView) activeView.classList.remove("hidden");
+  if (activeView) {
+    activeView.classList.remove("hidden");
+    void activeView.offsetWidth; // trigger smooth 3D tab entrance reliably
+    activeView.classList.add("tab-enter-3d");
+  }
   if (activeTabBtn) {
-    activeTabBtn.classList.remove("border-transparent", "text-orange-200");
-    activeTabBtn.classList.add("border-white", "text-white");
+    activeTabBtn.classList.remove("border-transparent", "text-stone-300");
+    activeTabBtn.classList.add("border-amber-400", "text-amber-100", "bg-white/10");
+  }
+  if (activeMobBtn) {
+    activeMobBtn.classList.remove("text-slate-500", "font-semibold");
+    activeMobBtn.classList.add("text-bhagwa-700", "bg-orange-50", "font-bold");
   }
 
   if (tabName === "donation") {
@@ -569,6 +621,7 @@ function switchTab(tabName) {
   }
 
   lucide.createIcons();
+  refreshScrollReveals();
 }
 
 // -----------------------------------------------------------------------------
@@ -1552,12 +1605,16 @@ async function enterStandaloneReceiptMode(receiptNo, isExternal = false) {
   const summary = document.getElementById("appLiveSummarySection");
   const main = document.getElementById("appMainContainer");
   const footer = document.getElementById("appFooter");
+  const mobileNav = document.getElementById("mobileBottomNav");
+  const backTopBtn = document.getElementById("backToTopBtn");
   const pubModal = document.getElementById("publicReceiptModal");
 
   if (header) header.classList.add("hidden");
   if (summary) summary.classList.add("hidden");
   if (main) main.classList.add("hidden");
   if (footer) footer.classList.add("hidden");
+  if (mobileNav) mobileNav.classList.add("hidden");
+  if (backTopBtn) backTopBtn.classList.add("hidden");
   if (pubModal) pubModal.classList.add("hidden");
 
   // Security: If opened via WhatsApp link (isExternalDonorReceipt),
@@ -1782,11 +1839,13 @@ function exitReceiptViewToApp() {
   const summary = document.getElementById("appLiveSummarySection");
   const main = document.getElementById("appMainContainer");
   const footer = document.getElementById("appFooter");
+  const mobileNav = document.getElementById("mobileBottomNav");
 
   if (header) header.classList.remove("hidden");
   if (summary) summary.classList.remove("hidden");
   if (main) main.classList.remove("hidden");
   if (footer) footer.classList.remove("hidden");
+  if (mobileNav) mobileNav.classList.remove("hidden");
 
   switchTab("donation");
   lucide.createIcons();
@@ -1812,6 +1871,10 @@ let uploadedBillDataUrl = "";
 function previewBillImage(e) {
   const file = e.target.files[0];
   if (!file) return;
+  if (!isAllowedImageFile(file)) {
+    if (e.target) e.target.value = "";
+    return;
+  }
 
   const reader = new FileReader();
   reader.onload = function(event) {
@@ -1849,11 +1912,9 @@ function previewBillImage(e) {
       if (previewContainer) previewContainer.classList.remove("hidden");
     };
     img.onerror = function() {
-      uploadedBillDataUrl = event.target.result;
-      const previewImg = document.getElementById("billPreviewImg");
-      if (previewImg) previewImg.src = uploadedBillDataUrl;
-      const previewContainer = document.getElementById("billPreviewContainer");
-      if (previewContainer) previewContainer.classList.remove("hidden");
+      alert("⚠️ अवैध फोटो फाइल. कृपया योग्य JPG किंवा PNG बिल फोटो निवडा.");
+      uploadedBillDataUrl = "";
+      if (e.target) e.target.value = "";
     };
     img.src = event.target.result;
   };
@@ -2012,43 +2073,63 @@ function renderPublicDonorWall() {
   `).join("");
 }
 
+const EXPENSE_CATEGORY_CONFIG = [
+  { key: "Mandap & Stage", label: "मंडप व स्टेज व्यवस्था", ratio: 0.25, aliases: ["मंडप व डेकोरेशन"] },
+  { key: "Prasad & Annadanam", label: "प्रसाद व अन्नदान", ratio: 0.20, aliases: ["प्रसाद व वाटप"] },
+  { key: "Sound & DJ System", label: "साउंड व DJ सिस्टीम", ratio: 0.15, aliases: ["साउंड व लाईटिंग"] },
+  { key: "Decoration & Lighting", label: "रोषणाई व सजावट", ratio: 0.125, aliases: ["ध्वज व भगवे झेंडे"] },
+  { key: "Statue & Pujan Items", label: "मूर्ती पूजन व साहित्य", ratio: 0.075, aliases: [] },
+  { key: "Cultural & Powada", label: "शाहिरी, पोवाडा व वाद्य", ratio: 0.075, aliases: ["पोवाडे व व्याख्यान"] },
+  { key: "Police & Govt Permissions", label: "परवानग्या व शासकीय शुल्क", ratio: 0.05, aliases: [] },
+  { key: "Miscellaneous", label: "इतर किरकोळ खर्च", ratio: 0.075, aliases: ["इतर संकीर्ण"] }
+];
+
+function normalizeExpenseCategoryKey(rawCategory) {
+  const val = (rawCategory || "").trim();
+  if (!val) return "Miscellaneous";
+  const matched = EXPENSE_CATEGORY_CONFIG.find(
+    c => c.key === val || c.label === val || c.aliases.includes(val)
+  );
+  return matched ? matched.key : "Miscellaneous";
+}
+
 function renderCategoryBudgetWatch() {
   const container = document.getElementById("expenseCategoryBudgetBars");
   if (!container) return;
 
-  const categoryBudgets = {
-    "मंडप व डेकोरेशन": 60000,
-    "ध्वज व भगवे झेंडे": 25000,
-    "प्रसाद व वाटप": 35000,
-    "साउंड व लाईटिंग": 40000,
-    "पोवाडे व व्याख्यान": 25000,
-    "इतर संकीर्ण": 15000
-  };
+  const targetBudget = getTargetBudget();
+  const targetLabel = document.getElementById("expenseBudgetTargetLabel");
+  if (targetLabel) {
+    targetLabel.innerText = `टार्गेट: ₹${targetBudget.toLocaleString("en-IN")}`;
+  }
 
   const spentByCategory = {};
   expenses.forEach(e => {
-    const cat = e.category || "इतर संकीर्ण";
-    spentByCategory[cat] = (spentByCategory[cat] || 0) + (parseFloat(e.amount) || 0);
+    const key = normalizeExpenseCategoryKey(e.category);
+    spentByCategory[key] = (spentByCategory[key] || 0) + (parseFloat(e.amount) || 0);
   });
 
-  const catKeys = Object.keys(categoryBudgets);
-  container.innerHTML = catKeys.map(cat => {
-    const limit = categoryBudgets[cat];
-    const spent = spentByCategory[cat] || 0;
-    const pct = Math.min(100, Math.round((spent / limit) * 100));
-    const isNearLimit = pct >= 85;
+  container.innerHTML = EXPENSE_CATEGORY_CONFIG.map(cat => {
+    const limit = Math.max(1, Math.round(targetBudget * cat.ratio));
+    const spent = spentByCategory[cat.key] || 0;
+    const rawPct = Math.round((spent / limit) * 100);
+    const barPct = Math.min(100, rawPct);
+    const isNearLimit = rawPct >= 85;
     const isOverLimit = spent > limit;
     const barColor = isOverLimit ? "bg-rose-600" : (isNearLimit ? "bg-amber-500" : "bg-bhagwa-500");
-    const textColor = isOverLimit ? "text-rose-700 font-bold" : "text-slate-600";
+    const textColor = isOverLimit ? "text-rose-700 font-bold" : (isNearLimit ? "text-amber-700 font-semibold" : "text-slate-600");
+    const badgeHtml = isOverLimit
+      ? `<span class="ml-1 text-[9px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">मर्यादा ओलांडली!</span>`
+      : "";
 
     return `
       <div>
-        <div class="flex justify-between items-center mb-0.5">
-          <span class="font-semibold text-slate-800">${cat}</span>
-          <span class="${textColor}">₹${spent.toLocaleString("en-IN")} / ₹${limit.toLocaleString("en-IN")} (${pct}%)</span>
+        <div class="flex justify-between items-center mb-0.5 gap-2">
+          <span class="font-semibold text-slate-800 truncate">${escapeHtml(cat.label)}${badgeHtml}</span>
+          <span class="${textColor} shrink-0 font-mono">₹${spent.toLocaleString("en-IN")} / ₹${limit.toLocaleString("en-IN")} (${rawPct}%)</span>
         </div>
         <div class="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-          <div class="${barColor} h-full" style="width: ${pct}%"></div>
+          <div class="${barColor} h-full transition-all duration-300" style="width: ${barPct}%"></div>
         </div>
       </div>
     `;
@@ -2099,7 +2180,7 @@ function renderCollectionsTable(filterQuery = "") {
     }
 
     const utrInfo = (c.mode === "UPI" && c.transactionRef)
-      ? `<span class="block text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 mt-0.5">UTR: ${c.transactionRef}</span>`
+      ? `<span class="block text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 mt-0.5">UTR: ${escapeHtml(c.transactionRef)}</span>`
       : "";
 
     const dtStr = formatReceiptDateTime(c) || c.date || "-";
@@ -2299,16 +2380,24 @@ function viewBillByExpenseId(expId) {
 }
 
 function showBillModal(imgUrl) {
-  if (!imgUrl) return;
+  const safeUrl = sanitizeSafeUrl(imgUrl, true);
+  if (!safeUrl) {
+    alert("⚠️ अवैध बिल इमेज लिंक!");
+    return;
+  }
   const modal = document.getElementById("galleryLightboxModal");
   const img = document.getElementById("lightboxImage");
   if (modal && img) {
-    img.src = imgUrl;
+    img.src = safeUrl;
     modal.classList.remove("hidden");
   } else {
-    const win = window.open();
-    if (win) {
-      win.document.write(`<img src="${imgUrl}" style="max-width:100%; height:auto;" />`);
+    const win = window.open("", "_blank", "noopener,noreferrer");
+    if (win && win.document) {
+      const imgEl = win.document.createElement("img");
+      imgEl.src = safeUrl;
+      imgEl.style.maxWidth = "100%";
+      imgEl.style.height = "auto";
+      win.document.body.appendChild(imgEl);
     }
   }
 }
@@ -2545,13 +2634,43 @@ function closeAdminPinModal() {
   document.getElementById("adminPinModal").classList.add("hidden");
 }
 
-function handleAdminPinSubmit(e) {
+async function handleAdminPinSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
   const pinInput = document.getElementById("adminPinInput");
   const enteredPin = pinInput ? pinInput.value.trim() : "";
   const storedHash = getStoredAdminPinHash();
 
-  // First-time PIN setup (When zero default PIN exists)
+  // If hash isn't cached locally (e.g. hidden from public REST SELECT on a fresh device), verify via server RPC first
+  if (!storedHash && supabaseClient && enteredPin.length >= 4) {
+    try {
+      const candidateHash = hashPin(enteredPin);
+      const { data: rpcOk, error: rpcErr } = await supabaseClient.rpc("verify_admin_pin_rpc", {
+        provided_pin_hash: candidateHash
+      });
+      if (!rpcErr) {
+        if (rpcOk === true) {
+          localStorage.setItem("utsav_admin_pin_hash", candidateHash);
+          closeAdminPinModal();
+          openConfigModal();
+          return;
+        }
+        // Check if an admin_pin_hash exists on server by also verifying empty/setup isn't overwriting an existing PIN
+        const { data: hasExisting } = await supabaseClient.rpc("verify_admin_pin_rpc", {
+          provided_pin_hash: "__probe_nonexistent_hash__"
+        });
+        // If RPC returned boolean false cleanly, reject wrong PIN rather than allowing PIN overwrite
+        if (hasExisting === false) {
+          const err = document.getElementById("pinErrorMsg");
+          if (err) err.classList.remove("hidden");
+          return;
+        }
+      }
+    } catch (rpcEx) {
+      console.warn("Admin RPC check note:", rpcEx);
+    }
+  }
+
+  // First-time PIN setup (When zero default PIN exists anywhere)
   if (!storedHash) {
     if (!enteredPin || enteredPin.length < 4) {
       alert("⚠️ सुरक्षेसाठी पिन किमान 4 अंकी असावा!");
@@ -2579,6 +2698,21 @@ function handleAdminPinSubmit(e) {
   if (isCorrectAdminPin(enteredPin)) {
     closeAdminPinModal();
     openConfigModal();
+  } else if (supabaseClient) {
+    try {
+      const candidateHash = hashPin(enteredPin);
+      const { data: rpcOk, error: rpcErr } = await supabaseClient.rpc("verify_admin_pin_rpc", {
+        provided_pin_hash: candidateHash
+      });
+      if (!rpcErr && rpcOk === true) {
+        localStorage.setItem("utsav_admin_pin_hash", candidateHash);
+        closeAdminPinModal();
+        openConfigModal();
+        return;
+      }
+    } catch (ex) {}
+    const err = document.getElementById("pinErrorMsg");
+    if (err) err.classList.remove("hidden");
   } else {
     const err = document.getElementById("pinErrorMsg");
     if (err) err.classList.remove("hidden");
@@ -2652,14 +2786,16 @@ function renderAdminVolunteersTable() {
       .filter(c => c.volunteer === v.name && c.status === "RECEIVED")
       .reduce((sum, c) => sum + c.amount, 0);
 
-    const thumbHtml = v.photoUrl
-      ? `<img src="${v.photoUrl}" alt="${v.name}" class="w-7 h-7 rounded-full object-cover border border-orange-400">`
-      : `<div class="w-7 h-7 rounded-full bg-orange-100 text-bhagwa-700 font-bold flex items-center justify-center text-[10px]">${v.name.charAt(0)}</div>`;
+    const safeAdminPhoto = sanitizeSafeUrl(v.photoUrl, true);
+    const thumbHtml = safeAdminPhoto
+      ? `<img src="${escapeHtml(safeAdminPhoto)}" alt="${escapeHtml(v.name)}" class="w-7 h-7 rounded-full object-cover border border-orange-400">`
+      : `<div class="w-7 h-7 rounded-full bg-orange-100 text-bhagwa-700 font-bold flex items-center justify-center text-[10px]">${escapeHtml((v.name || "U").charAt(0))}</div>`;
 
     const cleanPhone = (v.phone || "").replace(/\D/g, "");
     const waPhone = cleanPhone.startsWith("91") ? cleanPhone : (cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone);
     const secCode = v.secretCode || "190227";
     const waShareMsg = encodeURIComponent(`जय जिजाऊ जय शिवराय! 🚩\n${v.name} जी, छत्रपती शिवाजी महाराज जयंती उत्सव २०२७ पावती फाडण्यासाठी तुमचा अधिकृत ६-अंकी लॉगिन कोड आहे:\n\n🔐 सिक्रेट कोड: *${secCode}*\n\nहा कोड कोणालाही शेअर करू नका. धन्यवाद!`);
+    const safeId = escapeHtml(v.id);
 
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-50 transition";
@@ -2672,23 +2808,23 @@ function renderAdminVolunteersTable() {
       <td class="p-2.5 text-slate-600">${escapeHtml(v.area || "-")}</td>
       <td class="p-2.5">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <span id="volCodeBadge-${v.id}" class="font-mono font-bold text-xs bg-slate-100 text-slate-800 px-2 py-0.5 rounded border border-slate-300 tracking-wider">
+          <span id="volCodeBadge-${safeId}" class="font-mono font-bold text-xs bg-slate-100 text-slate-800 px-2 py-0.5 rounded border border-slate-300 tracking-wider">
             ••••••
           </span>
-          <button type="button" onclick="toggleVolTableCode('${v.id}', '${escapeHtml(secCode)}')" class="p-1 hover:bg-slate-200 rounded text-slate-500" title="कोड दाखवा/लपवा">
-            <i id="volCodeEye-${v.id}" data-lucide="eye" class="w-3.5 h-3.5"></i>
+          <button type="button" onclick="toggleVolTableCode('${safeId}', '${escapeHtml(secCode)}')" class="p-1 hover:bg-slate-200 rounded text-slate-500" title="कोड दाखवा/लपवा">
+            <i id="volCodeEye-${safeId}" data-lucide="eye" class="w-3.5 h-3.5"></i>
           </button>
           <button type="button" onclick="copyVolCode('${escapeHtml(secCode)}')" class="p-1 hover:bg-slate-200 rounded text-slate-500" title="कोड कॉपी करा">
             <i data-lucide="copy" class="w-3.5 h-3.5"></i>
           </button>
-          <a href="https://wa.me/${waPhone}?text=${waShareMsg}" target="_blank" class="p-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded border border-emerald-200 text-[10px] font-bold flex items-center gap-1" title="WhatsApp वर कोड पाठवा">
+          <a href="https://wa.me/${escapeHtml(waPhone)}?text=${waShareMsg}" target="_blank" rel="noopener noreferrer" class="p-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded border border-emerald-200 text-[10px] font-bold flex items-center gap-1" title="WhatsApp वर कोड पाठवा">
             <i data-lucide="send" class="w-3 h-3"></i> पाठवा
           </a>
         </div>
       </td>
       <td class="p-2.5 font-bold text-emerald-700">₹${volunteerTotal.toLocaleString("en-IN")}</td>
       <td class="p-2.5 text-center">
-        <button onclick="deleteVolunteer('${v.id}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded text-[11px]" title="कार्यकर्ता यादीतून हटवा">
+        <button onclick="deleteVolunteer('${safeId}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded text-[11px]" title="कार्यकर्ता यादीतून हटवा">
           हटवा
         </button>
       </td>
@@ -2703,10 +2839,19 @@ let tempVolunteerPhotoUrl = "";
 function previewVolunteerPhoto(e) {
   const file = e.target.files[0];
   if (!file) return;
+  if (!isAllowedImageFile(file)) {
+    if (e.target) e.target.value = "";
+    return;
+  }
 
   const reader = new FileReader();
   reader.onload = function(event) {
-    tempVolunteerPhotoUrl = event.target.result;
+    const safeUrl = sanitizeSafeUrl(event.target.result, true);
+    if (!safeUrl) {
+      alert("⚠️ अवैध फोटो फाइल!");
+      return;
+    }
+    tempVolunteerPhotoUrl = safeUrl;
     const previewImg = document.getElementById("newVolPhotoPreviewImg");
     const previewBox = document.getElementById("newVolPhotoPreviewBox");
     if (previewImg) previewImg.src = tempVolunteerPhotoUrl;
@@ -2816,7 +2961,7 @@ function checkVolunteerAuthUI() {
   lucide.createIcons();
 }
 
-function handleVolunteerLogin(e) {
+async function handleVolunteerLogin(e) {
   if (e && e.preventDefault) e.preventDefault();
   const phoneInput = document.getElementById("volLoginPhone");
   const codeInput = document.getElementById("volLoginCode");
@@ -2834,14 +2979,39 @@ function handleVolunteerLogin(e) {
     return;
   }
 
-  // Authenticate against registered volunteers
-  const matchedVol = volunteers.find(v => {
-    const vPhoneClean = (v.phone || "").replace(/\D/g, "");
-    const phoneMatch = vPhoneClean === phone || vPhoneClean.endsWith(phone) || phone.endsWith(vPhoneClean);
-    const vCode = (v.secretCode || "190227").toUpperCase();
-    const codeMatch = vCode === code;
-    return phoneMatch && codeMatch;
-  });
+  let matchedVol = null;
+
+  // 1. Prefer Server-Side RPC Verification (works even when volunteer_secret_codes is blocked from REST SELECT)
+  if (supabaseClient) {
+    try {
+      const { data: rpcRows, error: rpcErr } = await supabaseClient.rpc("verify_volunteer_login_rpc", {
+        p_phone: phone,
+        p_code: code
+      });
+      if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+        const r = rpcRows[0];
+        matchedVol = volunteers.find(v => v.id === r.id) || {
+          id: r.id,
+          name: r.full_name,
+          phone: r.phone,
+          area: r.area || ""
+        };
+      }
+    } catch (rpcEx) {
+      console.warn("Volunteer login RPC fallback:", rpcEx);
+    }
+  }
+
+  // 2. Fallback to local volunteer list when offline or pre-RPC setup
+  if (!matchedVol) {
+    matchedVol = volunteers.find(v => {
+      const vPhoneClean = (v.phone || "").replace(/\D/g, "");
+      const phoneMatch = vPhoneClean === phone || vPhoneClean.endsWith(phone) || phone.endsWith(vPhoneClean);
+      const vCode = (v.secretCode || "190227").toUpperCase();
+      const codeMatch = vCode === code;
+      return phoneMatch && codeMatch;
+    });
+  }
 
   if (!matchedVol) {
     if (errBox && errText) {
@@ -3766,23 +3936,27 @@ function renderGallery(yearFilter = "ALL") {
   if (empty) empty.classList.add("hidden");
 
   filtered.forEach(item => {
+    const safeUrl = sanitizeSafeUrl(item.url, true) || "assets/img/shivneri.jpg";
+    const safeTitle = escapeHtml(item.title || "उत्सव छायाचित्र");
+    const safeYear = escapeHtml(item.year || "");
+    const safeId = escapeHtml(item.id || "");
     const card = document.createElement("div");
-    card.className = "bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition group flex flex-col justify-between";
+    card.className = "card-3d tilt-3d reveal-3d is-revealed bg-white rounded-2xl border border-slate-200 overflow-hidden group flex flex-col justify-between";
     card.innerHTML = `
-      <div class="relative overflow-hidden aspect-video bg-slate-100 cursor-pointer" onclick="openGalleryLightbox('${encodeURIComponent(item.url)}', '${encodeURIComponent(item.title)}', '${item.year}')">
-        <img src="${item.url}" alt="${item.title}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.src='https://upload.wikimedia.org/wikipedia/commons/2/25/Raigad_Fort-Raigad_-Maharashtra-001.jpg'">
+      <div class="relative overflow-hidden aspect-video bg-slate-100 cursor-pointer" onclick="openGalleryLightboxById('${safeId}')">
+        <img src="${escapeHtml(safeUrl)}" alt="${safeTitle}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.src='assets/img/shivneri.jpg'">
         <span class="absolute top-2 left-2 bg-black/60 backdrop-blur-xs text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
-          🚩 ${item.year}
+          🚩 ${safeYear}
         </span>
         <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
           <i data-lucide="zoom-in" class="w-6 h-6"></i>
         </div>
       </div>
       <div class="p-3">
-        <h4 class="text-xs font-bold text-slate-800 line-clamp-1">${item.title}</h4>
+        <h4 class="text-xs font-bold text-slate-800 line-clamp-1">${safeTitle}</h4>
         <div class="mt-2 flex items-center justify-between text-[10px] text-slate-400">
           <span>${item.type === "VIDEO" ? "🎥 व्हिडिओ" : "📸 फोटो"}</span>
-          <button onclick="deleteGalleryItem('${item.id}')" class="text-rose-500 hover:text-rose-700 font-semibold p-1" title="काढून टाका">
+          <button onclick="deleteGalleryItem('${safeId}')" class="text-rose-500 hover:text-rose-700 font-semibold p-1" title="काढून टाका">
             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
           </button>
         </div>
@@ -3798,6 +3972,12 @@ function filterGalleryByYear(year) {
   renderGallery(year);
 }
 
+function openGalleryLightboxById(id) {
+  const item = galleryItems.find(g => g.id === id);
+  if (!item) return;
+  openGalleryLightbox(encodeURIComponent(item.url || ""), encodeURIComponent(item.title || ""), item.year || "");
+}
+
 function openGalleryLightbox(url, title, year) {
   const modal = document.getElementById("galleryLightboxModal");
   const img = document.getElementById("lightboxImage");
@@ -3806,9 +3986,14 @@ function openGalleryLightbox(url, title, year) {
 
   if (!modal || !img) return;
 
-  img.src = decodeURIComponent(url);
-  if (titleEl) titleEl.innerText = decodeURIComponent(title);
-  if (metaEl) metaEl.innerText = `🚩 शिवजयंती महोत्सव • वर्ष ${year}`;
+  let decodedUrl = "";
+  let decodedTitle = "";
+  try { decodedUrl = decodeURIComponent(url || ""); } catch (e) {}
+  try { decodedTitle = decodeURIComponent(title || ""); } catch (e) {}
+
+  img.src = sanitizeSafeUrl(decodedUrl, true) || "assets/img/shivneri.jpg";
+  if (titleEl) titleEl.innerText = decodedTitle;
+  if (metaEl) metaEl.innerText = `🚩 शिवजयंती महोत्सव • वर्ष ${year || ""}`;
 
   modal.classList.remove("hidden");
 }
@@ -3848,6 +4033,10 @@ function submitGalleryItem() {
   // If file uploaded, compress via Canvas before saving to prevent LocalStorage Quota Crashes
   if (fileInput && fileInput.files && fileInput.files[0]) {
     const file = fileInput.files[0];
+    if (!isAllowedImageFile(file)) {
+      fileInput.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = function(readerEvent) {
       const img = new Image();
@@ -3873,17 +4062,23 @@ function submitGalleryItem() {
           saveNewGalleryRecord(title, year, type, compressedDataUrl);
         } catch (err) {
           console.warn("Canvas compression fallback:", err);
-          saveNewGalleryRecord(title, year, type, readerEvent.target.result);
+          const safeRaw = sanitizeSafeUrl(readerEvent.target.result, true);
+          if (safeRaw) saveNewGalleryRecord(title, year, type, safeRaw);
         }
       };
       img.onerror = function() {
-        saveNewGalleryRecord(title, year, type, readerEvent.target.result);
+        alert("⚠️ अवैध इमेज फाइल! कृपया JPG किंवा PNG फोटो निवडा.");
       };
       img.src = readerEvent.target.result;
     };
     reader.readAsDataURL(file);
   } else if (urlInput) {
-    saveNewGalleryRecord(title, year, type, urlInput);
+    const safeUrlInput = sanitizeSafeUrl(urlInput, false);
+    if (!safeUrlInput) {
+      alert("⚠️ कृपया फक्त सुरक्षित https:// फोटो लिंक टाका!");
+      return;
+    }
+    saveNewGalleryRecord(title, year, type, safeUrlInput);
   } else {
     alert("⚠️ कृपया फोटोची लिंक (URL) टाका किंवा मोबाईल/कॉम्प्युटरवरून फोटो निवडा!");
   }
@@ -3926,4 +4121,119 @@ function deleteGalleryItem(id) {
     alert("✓ फोटो यशस्वीरीत्या डिलीट झाला!");
   }
 }
+
+// -----------------------------------------------------------------------------
+// 10. 3D UI/UX DEPTH, SMOOTH SCROLLING & SCROLL-REVEAL CONTROLLER
+// -----------------------------------------------------------------------------
+let _scrollRevealObserver = null;
+
+function scrollToTopSmooth() {
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function bind3dTiltHandlers(root = document) {
+  const finePointer = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!finePointer || reducedMotion) return;
+
+  root.querySelectorAll(".tilt-3d").forEach(card => {
+    if (card.dataset.tiltBound === "1") return;
+    card.dataset.tiltBound = "1";
+
+    card.addEventListener("mousemove", e => {
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = (e.clientX - rect.left) / rect.width - 0.5;
+      const y = (e.clientY - rect.top) / rect.height - 0.5;
+      const rotateX = (-y * 5).toFixed(2);
+      const rotateY = (x * 5).toFixed(2);
+      card.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateY(-3px) scale(1.01)`;
+    });
+
+    card.addEventListener("mouseleave", () => {
+      card.style.transform = "";
+    });
+  });
+}
+
+function refreshScrollReveals() {
+  // Auto-tag History chapters & major cards so scroll reveals apply smoothly across tabs
+  document.querySelectorAll("#view-history .rounded-3xl, #view-public > div, #view-gallery > div:first-child").forEach(el => {
+    if (!el.classList.contains("card-3d")) el.classList.add("card-3d");
+    if (!el.classList.contains("reveal-3d")) el.classList.add("reveal-3d");
+  });
+  document.querySelectorAll("#view-donation .bg-white.rounded-2xl, #view-collections > div, #view-expenses .bg-white.rounded-2xl").forEach(el => {
+    if (!el.classList.contains("card-3d-static")) el.classList.add("card-3d-static");
+  });
+
+  bind3dTiltHandlers(document);
+
+  const revealEls = document.querySelectorAll(".reveal-3d");
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (reducedMotion || !("IntersectionObserver" in window)) {
+    revealEls.forEach(el => el.classList.add("is-revealed"));
+    return;
+  }
+
+  if (!_scrollRevealObserver) {
+    _scrollRevealObserver = new IntersectionObserver((entries, observer) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-revealed");
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.06, rootMargin: "0px 0px -24px 0px" });
+  }
+
+  revealEls.forEach(el => {
+    // Only observe elements inside currently visible containers so hidden-tab cards don't pre-trigger offscreen
+    if (el.offsetParent !== null && !el.classList.contains("is-revealed")) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight * 0.95) {
+        el.classList.add("is-revealed");
+      } else {
+        _scrollRevealObserver.observe(el);
+      }
+    }
+  });
+}
+
+function init3dAndSmoothScrollUI() {
+  const progressBar = document.getElementById("scrollProgressBar");
+  const backTopBtn = document.getElementById("backToTopBtn");
+  let scrollTicking = false;
+
+  const updateScrollUi = () => {
+    scrollTicking = false;
+    const doc = document.documentElement;
+    const scrollTop = window.scrollY || doc.scrollTop || 0;
+    const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
+    if (progressBar) {
+      const pct = Math.min(100, Math.max(0, (scrollTop / maxScroll) * 100));
+      progressBar.style.width = `${pct.toFixed(1)}%`;
+    }
+    if (backTopBtn) {
+      const receiptView = document.getElementById("standaloneReceiptView");
+      const inReceipt = receiptView && !receiptView.classList.contains("hidden");
+      if (!inReceipt && scrollTop > 280) {
+        backTopBtn.classList.remove("hidden");
+      } else {
+        backTopBtn.classList.add("hidden");
+      }
+    }
+  };
+
+  window.addEventListener("scroll", () => {
+    if (!scrollTicking) {
+      scrollTicking = true;
+      window.requestAnimationFrame(updateScrollUi);
+    }
+  }, { passive: true });
+
+  updateScrollUi();
+  refreshScrollReveals();
+}
+
 
