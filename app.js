@@ -4538,6 +4538,14 @@ async function sendRecoveryEmailOtp() {
     _recoveryVerifiedEmail = email;
 
     const redirectUrl = window.location.origin + window.location.pathname;
+    try {
+      localStorage.setItem("utsav_pending_pwd_recovery", JSON.stringify({
+        email,
+        role: registeredRole,
+        ts: Date.now()
+      }));
+    } catch (e) {}
+
     const { error } = await supabaseClient.auth.signInWithOtp({
       email,
       options: {
@@ -4547,13 +4555,14 @@ async function sendRecoveryEmailOtp() {
     });
 
     if (error) {
+      try { localStorage.removeItem("utsav_pending_pwd_recovery"); } catch (e) {}
       setForgotStatusMsg("⚠️ ईमेल पाठवताना त्रुटी: " + error.message, true);
       return;
     }
 
     const otpBox = document.getElementById("forgotOtpStepBox");
     if (otpBox) otpBox.classList.remove("hidden");
-    setForgotStatusMsg("✓ तुमच्या ईमेलवर OTP / लॉगिन-रीसेट लिंक पाठवली आहे! (स्पॅम फोल्डरही तपासा).", false);
+    setForgotStatusMsg("✓ तुमच्या ईमेलवर लॉगिन / पासवर्ड रीसेट लिंक पाठवली आहे! ईमेल उघडून थेट त्या लिंकवर क्लिक करा (स्पॅम फोल्डरही तपासा).", false);
   } catch (err) {
     setForgotStatusMsg("⚠️ त्रुटी: " + (err.message || "कृपया पुन्हा प्रयत्न करा."), true);
   } finally {
@@ -4676,6 +4685,7 @@ async function submitNewRecoveredPassword(e) {
 
     const modal = document.getElementById("setNewPasswordModal");
     if (modal) modal.classList.add("hidden");
+    try { localStorage.removeItem("utsav_pending_pwd_recovery"); } catch (e) {}
     alert("✓ नवीन पासवर्ड यशस्वीरीत्या सेव्ह झाला! आता तुम्ही नवीन पासवर्डने लॉगिन करू शकता.");
   } catch (err) {
     showErr("⚠️ त्रुटी: " + (err.message || ""));
@@ -4684,26 +4694,60 @@ async function submitNewRecoveredPassword(e) {
   }
 }
 
-function initAuthRecoveryListener() {
-  if (!supabaseClient || !supabaseClient.auth || !supabaseClient.auth.onAuthStateChange) return;
+function hasPendingPasswordRecovery(sessionEmail = "") {
   try {
-    supabaseClient.auth.onAuthStateChange(async (event, session) => {
-      if (event === "PASSWORD_RECOVERY" || (event === "SIGNED_IN" && window.location.hash.includes("type="))) {
-        const email = session?.user?.email ? session.user.email.toLowerCase() : "";
-        if (email) {
-          let role = "VOLUNTEER";
-          try {
-            const { data: rpcRows } = await supabaseClient.rpc("check_registered_auth_email", { p_email: email });
-            if (Array.isArray(rpcRows) && rpcRows.length > 0) role = rpcRows[0].role;
-          } catch (e) {}
-          openSetNewPasswordModal(email, role);
-          // Clean recovery fragment from URL bar cleanly
-          if (window.history && window.history.replaceState) {
-            window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
-          }
+    const raw = JSON.parse(localStorage.getItem("utsav_pending_pwd_recovery") || "null");
+    if (!raw || !raw.ts) return false;
+    if (Date.now() - raw.ts > 20 * 60 * 1000) {
+      localStorage.removeItem("utsav_pending_pwd_recovery");
+      return false;
+    }
+    if (sessionEmail && raw.email && raw.email.toLowerCase() === sessionEmail.toLowerCase()) {
+      return raw.role || true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+async function handleRecoveredSession(session, forceOpen = false) {
+  const email = session?.user?.email ? session.user.email.toLowerCase() : "";
+  if (!email) return;
+
+  const pendingRole = hasPendingPasswordRecovery(email);
+  const urlHasAuthToken = window.location.hash.includes("access_token") || window.location.hash.includes("type=") || window.location.search.includes("code=");
+  if (!forceOpen && !pendingRole && !urlHasAuthToken) return;
+
+  let role = (typeof pendingRole === "string" ? pendingRole : "VOLUNTEER");
+  try {
+    const { data: rpcRows } = await supabaseClient.rpc("check_registered_auth_email", { p_email: email });
+    if (Array.isArray(rpcRows) && rpcRows.length > 0) role = rpcRows[0].role;
+  } catch (e) {}
+
+  openSetNewPasswordModal(email, role);
+  if (window.history && window.history.replaceState && (window.location.hash.includes("access_token") || window.location.search.includes("code="))) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+}
+
+async function initAuthRecoveryListener() {
+  if (!supabaseClient || !supabaseClient.auth) return;
+  try {
+    if (supabaseClient.auth.onAuthStateChange) {
+      supabaseClient.auth.onAuthStateChange(async (event, session) => {
+        if (event === "PASSWORD_RECOVERY") {
+          await handleRecoveredSession(session, true);
+        } else if (event === "SIGNED_IN") {
+          await handleRecoveredSession(session, false);
         }
+      });
+    }
+    // Also check active session immediately in case link was already processed on load
+    if (supabaseClient.auth.getSession) {
+      const { data } = await supabaseClient.auth.getSession();
+      if (data?.session) {
+        await handleRecoveredSession(data.session, false);
       }
-    });
+    }
   } catch (e) {
     console.warn("Auth recovery listener note:", e);
   }
