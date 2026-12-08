@@ -602,7 +602,7 @@
               </span>
             </div>
 
-          <form id="donationForm" onsubmit="handleDonationSubmit(event)" class="space-y-4">
+          <form id="donationForm" onsubmit="handleDonationSubmit(event); return false;" novalidate class="space-y-4">
             
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -751,9 +751,9 @@
             </div>
 
             <div class="pt-2">
-              <button type="submit" class="w-full bg-gradient-to-r from-bhagwa-600 to-amber-600 hover:from-bhagwa-700 hover:to-amber-700 text-white font-bold py-3 rounded-xl shadow-md flex items-center justify-center gap-2 transition">
+              <button type="submit" id="btnGenerateReceiptSubmit" class="w-full bg-gradient-to-r from-bhagwa-600 to-amber-600 hover:from-bhagwa-700 hover:to-amber-700 text-white font-bold py-3 rounded-xl shadow-md flex items-center justify-center gap-2 transition cursor-pointer">
                 <i data-lucide="check-circle-2" class="w-5 h-5"></i>
-                Generate Receipt &amp; Send on WhatsApp (Save &amp; Send Receipt)
+                <span>Generate Receipt &amp; Send on WhatsApp (Save &amp; Send Receipt)</span>
               </button>
             </div>
           </form>
@@ -841,6 +841,27 @@
 
             <div class="text-center text-[9px] text-slate-400 mt-2.5 pt-1 border-t border-slate-100">
               Jai Bhavani • Jai Shivaji | Thank You!
+            </div>
+          </div>
+
+          <!-- Instant WhatsApp Action Banner (Always reliable even if browser blocks post-await auto-popup) -->
+          <div id="receiptWhatsAppReadyBar" class="hidden w-full mt-3 p-3.5 bg-emerald-50 border-2 border-emerald-400 rounded-2xl shadow-sm space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                <span id="receiptReadySummaryText">Receipt generated successfully!</span>
+              </p>
+              <span id="receiptCloudSyncBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0">Cloud Synced</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <a id="directWhatsAppSendAnchor" href="#" target="_blank" rel="noopener noreferrer" class="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="message-circle" class="w-4 h-4"></i>
+                <span>Open Donor WhatsApp Now</span>
+              </a>
+              <button type="button" onclick="downloadActiveReceiptPdf()" class="py-2.5 px-3 bg-amber-500 hover:bg-amber-600 text-amber-950 font-bold text-xs rounded-xl shadow flex items-center justify-center gap-1 transition">
+                <i data-lucide="file-down" class="w-4 h-4"></i>
+                <span>Save PDF</span>
+              </button>
             </div>
           </div>
         </div>
@@ -2432,6 +2453,6 @@
   </footer>
 
   <!-- App Script with cache-busting -->
-  <script defer src="app.js?v=6.2"></script>
+  <script defer src="app.js?v=6.3"></script>
 </body>
 </html>

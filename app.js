@@ -512,14 +512,15 @@ function loadStoredData() {
   }
 }
 
-function saveCollections(recordToSync = null) {
+function saveCollections(recordToSync = null, syncToCloud = true) {
   localStorage.setItem("utsav_collections", JSON.stringify(collections));
   updateLiveStats();
   renderCollectionsTable();
   // Auto-sync explicit new entry to Supabase when authenticated
-  if (supabaseClient && recordToSync && getActiveLoggedInVolunteer()) {
-    syncCollectionToSupabase(recordToSync);
+  if (syncToCloud && supabaseClient && recordToSync && getActiveLoggedInVolunteer()) {
+    return syncCollectionToSupabase(recordToSync);
   }
+  return Promise.resolve(false);
 }
 
 function saveExpenses(recordToSync = null) {
@@ -934,202 +935,269 @@ function validateUtrLive(val) {
 }
 
 async function handleDonationSubmit(e) {
-  e.preventDefault();
+  if (e && e.preventDefault) e.preventDefault();
 
-  const activeVol = getActiveLoggedInVolunteer();
-  if (!activeVol) {
-    alert("⚠️ Only authorized logged-in volunteers can issue receipts!\nPlease sign in first using your registered Email ID and password.");
-    checkVolunteerAuthUI();
-    return;
-  }
-
-  const donorName = document.getElementById("donorName").value.trim();
-  const phone = document.getElementById("donorPhone").value.trim();
-  const society = document.getElementById("donorSociety").value.trim();
-  const wing = document.getElementById("donorWing").value;
-  const flat = document.getElementById("donorFlat").value.trim();
-  const amount = parseFloat(document.getElementById("donationAmount").value);
-  const mode = document.getElementById("paymentMode").value;
-  const volunteer = activeVol.name;
-
-  // Strict Donation Amount Validation
-  if (isNaN(amount) || amount <= 0) {
-    alert("⚠️ Please enter a valid donation amount (minimum ₹1)!");
-    document.getElementById("donationAmount").focus();
-    return;
-  }
-  if (amount > 10000000) {
-    alert("⚠️ Donation amount exceeds the maximum allowed limit (₹1 Crore)!");
-    document.getElementById("donationAmount").focus();
-    return;
-  }
-  
-  const now = new Date();
-  // Accurate IST Date (solves UTC date mismatch before 05:30 AM IST)
-  const todayIso = getLocalDateIso(now);
-  const dateFormatted = now.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" }).replace(/\//g, "-");
-  const nowTime = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
-  const fullDateTime = `${dateFormatted} | ${nowTime}`;
-
-  let transactionRef = "";
-
-  // STRICT PAYMENT SUCCESS GATE FOR ONLINE UPI
-  if (mode === "UPI") {
-    transactionRef = document.getElementById("transactionRef").value.trim().replace(/[^0-9]/g, "");
-
-    if (!transactionRef) {
-      alert("⚠️ Receipt cannot be generated without confirmed payment!\n\nPlease enter the 12-digit UTR number from the donor's PhonePe/Google Pay success screen below.");
-      document.getElementById("transactionRef").focus();
-      return;
+  const submitBtn = document.getElementById("btnGenerateReceiptSubmit");
+  const origBtnHtml = submitBtn ? submitBtn.innerHTML : "";
+  const restoreSubmitBtn = () => {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.classList.remove("opacity-70", "cursor-not-allowed");
+      if (origBtnHtml) submitBtn.innerHTML = origBtnHtml;
     }
-
-    if (transactionRef.length !== 12) {
-      alert(`⚠️ Invalid UTR number (${transactionRef.length}/12 digits)!\n\nA bank UTR number is always exactly 12 digits (e.g. 429182736152). Please re-check on the donor's payment screen.`);
-      document.getElementById("transactionRef").focus();
-      return;
-    }
-
-    // Check suspicious/random patterns (e.g. 111111111111, 123456789012, 000000000000)
-    if (isSuspiciousUtr(transactionRef)) {
-      alert(`🚨 Fake UTR Pattern Detected:\n\nThis UTR number (${transactionRef}) appears invalid (repeating digits or dummy sequence).\n\nPlease verify and enter the genuine 12-digit bank UTR from the donor's PhonePe/Google Pay receipt.`);
-      document.getElementById("transactionRef").focus();
-      return;
-    }
-
-    // 1. Local Duplicate UTR check
-    const duplicate = collections.find(c => c.transactionRef && c.transactionRef === transactionRef && c.status !== "CANCELLED");
-    if (duplicate) {
-      alert(`🚨 Duplicate Payment Detected:\n\nThis UTR number (${transactionRef}) has already been used for Receipt No. ${duplicate.receiptNo} (${duplicate.donorName})!\n\nTwo receipts cannot be issued for the same payment.`);
-      document.getElementById("transactionRef").focus();
-      return;
-    }
-
-    // 2. Real-Time Cloud Duplicate UTR check (prevents cross-device simultaneous UTR reuse)
-    if (supabaseClient) {
-      try {
-        const { data: cloudUtr, error: cUtrErr } = await supabaseClient
-          .from("collections_simple")
-          .select("receipt_no, donor_name, payment_status")
-          .eq("utr_number", transactionRef)
-          .neq("payment_status", "CANCELLED")
-          .limit(1);
-
-        if (!cUtrErr && cloudUtr && cloudUtr.length > 0) {
-          alert(`🚨 Cloud Duplicate UTR Detected:\n\nThis UTR number (${transactionRef}) was already recorded from another device for Receipt No. ${cloudUtr[0].receipt_no} (${cloudUtr[0].donor_name})!\n\nPlease enter a valid unused UTR.`);
-          document.getElementById("transactionRef").focus();
-          return;
-        }
-      } catch (err) {
-        console.warn("Cloud UTR check warning:", err);
-      }
-    }
-  }
-
-  // Duplicate Warning for Same Flat or Phone
-  const duplicatePhoneOrFlat = collections.find(c => 
-    c.status !== "CANCELLED" && 
-    ((c.phone && phone && c.phone === phone) || (flat && c.flat && c.flat === flat && c.wing === wing && c.society === society))
-  );
-
-  if (duplicatePhoneOrFlat) {
-    const cont = confirm(`⚠️ Possible Duplicate Entry Warning:\n\nReceipt No. ${duplicatePhoneOrFlat.receiptNo} has already been recorded for ${duplicatePhoneOrFlat.donorName} (Flat: ${duplicatePhoneOrFlat.wing}-${duplicatePhoneOrFlat.flat}) for ₹${duplicatePhoneOrFlat.amount}.\n\nDo you still want to create a new receipt?`);
-    if (!cont) return;
-  }
-
-  const isOptIn = document.getElementById("donorOptInCheck") ? document.getElementById("donorOptInCheck").checked : false;
-
-  // Collision-free Receipt Number via atomic cloud sequence
-  let finalReceiptNo = currentReceiptNumber;
-  if (supabaseClient) {
-    try {
-      const { data: rpcNo, error: rpcErr } = await supabaseClient.rpc("get_next_receipt_number");
-      if (!rpcErr && rpcNo) {
-        finalReceiptNo = rpcNo;
-      }
-    } catch (re) {
-      console.warn("RPC receipt sequence fallback:", re);
-    }
-  }
-
-  const newRecord = {
-    id: "col-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6),
-    receiptNo: finalReceiptNo,
-    donorName,
-    phone,
-    society,
-    wing,
-    flat,
-    amount,
-    mode,
-    transactionRef: transactionRef,
-    status: mode === "PLEDGE" ? "PLEDGED" : (mode === "UPI" ? "PENDING_VERIFY" : "RECEIVED"),
-    volunteer,
-    isPublicOptIn: isOptIn,
-    date: todayIso,
-    time: nowTime,
-    dateTime: fullDateTime,
-    createdAt: now.toISOString(),
-    _isLocalOfflineOnly: !supabaseClient
   };
 
-  // ONLY NOW: Add to collections register & persist
-  unmarkReceiptAsDeleted(newRecord.receiptNo, newRecord.id);
-  collections.unshift(newRecord);
-  saveCollections(newRecord);
-  updateNextReceiptNumber();
-
-  // Update Live Preview Card
-  document.getElementById("prevReceiptNo").innerText = newRecord.receiptNo;
-  document.getElementById("prevDonorName").innerText = newRecord.donorName;
-  document.getElementById("prevAddress").innerText = `${newRecord.wing}, ${newRecord.society} (Flat: ${newRecord.flat})`;
-  document.getElementById("prevPaymentMode").innerText = `${newRecord.mode} (${newRecord.status})`;
-  document.getElementById("prevAmount").innerText = `₹${newRecord.amount.toFixed(2)}`;
-  document.getElementById("prevVolunteer").innerText = newRecord.volunteer;
-  document.getElementById("prevDate").innerText = fullDateTime;
-
-  // Show/Hide UTR on Receipt Card
-  const utrRow = document.getElementById("prevUtrRow");
-  const utrDisplay = document.getElementById("prevUtr");
-  if (utrRow && utrDisplay) {
-    if (newRecord.mode === "UPI" && newRecord.transactionRef) {
-      utrDisplay.innerText = newRecord.transactionRef;
-      utrRow.classList.remove("hidden");
-    } else {
-      utrRow.classList.add("hidden");
+  try {
+    const activeVol = getActiveLoggedInVolunteer();
+    if (!activeVol) {
+      alert("⚠️ Only authorized logged-in volunteers can issue receipts!\nPlease sign in first using your registered Email ID and password.");
+      checkVolunteerAuthUI();
+      return;
     }
-  }
 
-  // Generate Receipt Verification QR (Direct link to this application's verification view)
-  const qrBox = document.getElementById("receiptQr");
-  qrBox.innerHTML = "";
-  const currentBaseUrl = window.location.origin + window.location.pathname;
-  const directVerifyUrl = `${currentBaseUrl}?receipt=${encodeURIComponent(newRecord.receiptNo)}`;
-  new QRCode(qrBox, {
-    text: directVerifyUrl,
-    width: 52,
-    height: 52,
-    colorDark: "#1e293b",
-    colorLight: "#ffffff"
-  });
+    const donorNameEl = document.getElementById("donorName");
+    const phoneEl = document.getElementById("donorPhone");
+    const societyEl = document.getElementById("donorSociety");
+    const wingEl = document.getElementById("donorWing");
+    const flatEl = document.getElementById("donorFlat");
+    const amountEl = document.getElementById("donationAmount");
+    const modeEl = document.getElementById("paymentMode");
 
-  // Auto Send WhatsApp PDF Receipt if checked
-  const shouldSendWhatsApp = document.getElementById("autoWhatsAppCheck")?.checked;
-  if (shouldSendWhatsApp && newRecord.phone) {
-    shareReceiptPdfOnWhatsApp(newRecord);
-  } else {
-    alert(`✓ Receipt No. ${newRecord.receiptNo} generated successfully and added to the register!\nAmount: ₹${newRecord.amount}\nPayment: ${newRecord.mode} ${newRecord.transactionRef ? '(UTR: ' + newRecord.transactionRef + ')' : ''}`);
-  }
+    const donorName = donorNameEl ? donorNameEl.value.trim() : "";
+    let rawPhoneDigits = (phoneEl ? phoneEl.value : "").replace(/\D/g, "");
+    if (rawPhoneDigits.length === 12 && rawPhoneDigits.startsWith("91")) {
+      rawPhoneDigits = rawPhoneDigits.slice(2);
+    } else if (rawPhoneDigits.length === 11 && rawPhoneDigits.startsWith("0")) {
+      rawPhoneDigits = rawPhoneDigits.slice(1);
+    }
+    const phone = rawPhoneDigits;
+    const society = societyEl ? societyEl.value.trim() : "";
+    const wing = wingEl ? wingEl.value : "";
+    const flat = flatEl ? flatEl.value.trim() : "";
+    const amount = parseFloat(amountEl ? amountEl.value : "");
+    const mode = (modeEl ? modeEl.value : "CASH") || "CASH";
+    const volunteer = activeVol.name;
 
-  document.getElementById("donationForm").reset();
-  const txRef = document.getElementById("transactionRef");
-  if (txRef) txRef.value = "";
-  const utrBadge = document.getElementById("utrStatusBadge");
-  if (utrBadge) {
-    utrBadge.innerText = "0/12 digits required";
-    utrBadge.className = "text-[10px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300";
+    if (!donorName) {
+      alert("⚠️ Please enter the Donor's Full Name!");
+      if (donorNameEl) donorNameEl.focus();
+      return;
+    }
+    if (!/^[0-9]{10}$/.test(phone)) {
+      alert("⚠️ Please enter a valid 10-digit Donor Mobile Number (for WhatsApp receipt)!");
+      if (phoneEl) phoneEl.focus();
+      return;
+    }
+    if (!society) {
+      alert("⚠️ Please enter the Society / Street name!");
+      if (societyEl) societyEl.focus();
+      return;
+    }
+    if (!flat) {
+      alert("⚠️ Please enter the Flat / House Number!");
+      if (flatEl) flatEl.focus();
+      return;
+    }
+
+    // Strict Donation Amount Validation
+    if (isNaN(amount) || amount <= 0) {
+      alert("⚠️ Please enter a valid donation amount (minimum ₹1)!");
+      if (amountEl) amountEl.focus();
+      return;
+    }
+    if (amount > 10000000) {
+      alert("⚠️ Donation amount exceeds the maximum allowed limit (₹1 Crore)!");
+      if (amountEl) amountEl.focus();
+      return;
+    }
+
+    const now = new Date();
+    // Accurate IST Date (solves UTC date mismatch before 05:30 AM IST)
+    const todayIso = getLocalDateIso(now);
+    const dateFormatted = now.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" }).replace(/\//g, "-");
+    const nowTime = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+    const fullDateTime = `${dateFormatted} | ${nowTime}`;
+
+    let transactionRef = "";
+
+    // STRICT PAYMENT SUCCESS GATE FOR ONLINE UPI
+    if (mode === "UPI") {
+      const txEl = document.getElementById("transactionRef");
+      transactionRef = (txEl ? txEl.value : "").trim().replace(/[^0-9]/g, "");
+
+      if (!transactionRef) {
+        alert("⚠️ Receipt cannot be generated without confirmed payment!\n\nPlease enter the 12-digit UTR number from the donor's PhonePe/Google Pay success screen below.");
+        if (txEl) txEl.focus();
+        return;
+      }
+
+      if (transactionRef.length !== 12) {
+        alert(`⚠️ Invalid UTR number (${transactionRef.length}/12 digits)!\n\nA bank UTR number is always exactly 12 digits (e.g. 429182736152). Please re-check on the donor's payment screen.`);
+        if (txEl) txEl.focus();
+        return;
+      }
+
+      // Check suspicious/random patterns (e.g. 111111111111, 123456789012, 000000000000)
+      if (isSuspiciousUtr(transactionRef)) {
+        alert(`🚨 Fake UTR Pattern Detected:\n\nThis UTR number (${transactionRef}) appears invalid (repeating digits or dummy sequence).\n\nPlease verify and enter the genuine 12-digit bank UTR from the donor's PhonePe/Google Pay receipt.`);
+        if (txEl) txEl.focus();
+        return;
+      }
+
+      // 1. Local Duplicate UTR check
+      const duplicate = collections.find(c => c.transactionRef && c.transactionRef === transactionRef && c.status !== "CANCELLED");
+      if (duplicate) {
+        alert(`🚨 Duplicate Payment Detected:\n\nThis UTR number (${transactionRef}) has already been used for Receipt No. ${duplicate.receiptNo} (${duplicate.donorName})!\n\nTwo receipts cannot be issued for the same payment.`);
+        if (txEl) txEl.focus();
+        return;
+      }
+
+      // 2. Real-Time Cloud Duplicate UTR check (prevents cross-device simultaneous UTR reuse)
+      if (supabaseClient) {
+        try {
+          const { data: cloudUtr, error: cUtrErr } = await supabaseClient
+            .from("collections_simple")
+            .select("receipt_no, donor_name, payment_status")
+            .eq("utr_number", transactionRef)
+            .neq("payment_status", "CANCELLED")
+            .limit(1);
+
+          if (!cUtrErr && cloudUtr && cloudUtr.length > 0) {
+            alert(`🚨 Cloud Duplicate UTR Detected:\n\nThis UTR number (${transactionRef}) was already recorded from another device for Receipt No. ${cloudUtr[0].receipt_no} (${cloudUtr[0].donor_name})!\n\nPlease enter a valid unused UTR.`);
+            if (txEl) txEl.focus();
+            return;
+          }
+        } catch (err) {
+          console.warn("Cloud UTR check warning:", err);
+        }
+      }
+    }
+
+    // Duplicate Warning for Same Flat or Phone
+    const duplicatePhoneOrFlat = collections.find(c =>
+      c.status !== "CANCELLED" &&
+      ((c.phone && phone && c.phone === phone) || (flat && c.flat && c.flat === flat && c.wing === wing && c.society === society))
+    );
+
+    if (duplicatePhoneOrFlat) {
+      const cont = confirm(`⚠️ Possible Duplicate Entry Warning:\n\nReceipt No. ${duplicatePhoneOrFlat.receiptNo} has already been recorded for ${duplicatePhoneOrFlat.donorName} (Flat: ${duplicatePhoneOrFlat.wing}-${duplicatePhoneOrFlat.flat}) for ₹${duplicatePhoneOrFlat.amount}.\n\nDo you still want to create a new receipt?`);
+      if (!cont) return;
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.classList.add("opacity-70", "cursor-not-allowed");
+      submitBtn.innerText = "⏳ Saving Receipt & Preparing WhatsApp...";
+    }
+
+    const isOptIn = document.getElementById("donorOptInCheck") ? document.getElementById("donorOptInCheck").checked : false;
+
+    // Collision-free Receipt Number via atomic cloud sequence
+    let finalReceiptNo = currentReceiptNumber;
+    if (supabaseClient) {
+      try {
+        const { data: rpcNo, error: rpcErr } = await supabaseClient.rpc("get_next_receipt_number");
+        if (!rpcErr && rpcNo) {
+          finalReceiptNo = rpcNo;
+        }
+      } catch (re) {
+        console.warn("RPC receipt sequence fallback:", re);
+      }
+    }
+
+    const newRecord = {
+      id: "col-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6),
+      receiptNo: finalReceiptNo,
+      donorName,
+      phone,
+      society,
+      wing,
+      flat,
+      amount,
+      mode,
+      transactionRef: transactionRef,
+      status: mode === "PLEDGE" ? "PLEDGED" : (mode === "UPI" ? "PENDING_VERIFY" : "RECEIVED"),
+      volunteer,
+      isPublicOptIn: isOptIn,
+      date: todayIso,
+      time: nowTime,
+      dateTime: fullDateTime,
+      createdAt: now.toISOString(),
+      _isLocalOfflineOnly: !supabaseClient
+    };
+
+    // ONLY NOW: Add to collections register & persist
+    unmarkReceiptAsDeleted(newRecord.receiptNo, newRecord.id);
+    collections.unshift(newRecord);
+    saveCollections(newRecord, false);
+
+    let cloudSynced = false;
+    if (supabaseClient) {
+      cloudSynced = await syncCollectionToSupabase(newRecord);
+    }
+    updateNextReceiptNumber();
+
+    // Update Live Preview Card
+    const setElText = (id, txt) => {
+      const el = document.getElementById(id);
+      if (el) el.innerText = txt;
+    };
+    setElText("prevReceiptNo", newRecord.receiptNo);
+    setElText("prevDonorName", newRecord.donorName);
+    setElText("prevAddress", `${newRecord.wing}, ${newRecord.society} (Flat: ${newRecord.flat})`);
+    setElText("prevPaymentMode", `${newRecord.mode} (${newRecord.status})`);
+    setElText("prevAmount", `₹${newRecord.amount.toFixed(2)}`);
+    setElText("prevVolunteer", newRecord.volunteer);
+    setElText("prevDate", fullDateTime);
+
+    // Show/Hide UTR on Receipt Card
+    const utrRow = document.getElementById("prevUtrRow");
+    const utrDisplay = document.getElementById("prevUtr");
+    if (utrRow && utrDisplay) {
+      if (newRecord.mode === "UPI" && newRecord.transactionRef) {
+        utrDisplay.innerText = newRecord.transactionRef;
+        utrRow.classList.remove("hidden");
+      } else {
+        utrRow.classList.add("hidden");
+      }
+    }
+
+    // Generate Receipt Verification QR safely (never throws if QRCode library isn't ready yet)
+    const qrBox = document.getElementById("receiptQr");
+    const currentBaseUrl = (window.location.protocol === "http:" || window.location.protocol === "https:")
+      ? (window.location.origin + window.location.pathname)
+      : getSafeLiveBaseUrl();
+    const directVerifyUrl = `${currentBaseUrl}?receipt=${encodeURIComponent(newRecord.receiptNo)}`;
+    renderQrSafely(qrBox, directVerifyUrl, 52);
+
+    // Populate and show Instant WhatsApp Action Banner (always works even if popup blocker blocks post-await window.open)
+    updateReceiptWhatsAppReadyBar(newRecord, cloudSynced);
+
+    // Auto Send WhatsApp Receipt if checked
+    const shouldSendWhatsApp = document.getElementById("autoWhatsAppCheck")?.checked;
+    if (shouldSendWhatsApp && newRecord.phone) {
+      shareReceiptPdfOnWhatsApp(newRecord, { fromAsyncSubmit: true });
+    } else {
+      alert(`✓ Receipt No. ${newRecord.receiptNo} generated successfully and added to the register!\nAmount: ₹${newRecord.amount}\nPayment: ${newRecord.mode}${newRecord.transactionRef ? ' (UTR: ' + newRecord.transactionRef + ')' : ''}${!cloudSynced && supabaseClient ? '\n\n⚠️ Note: Cloud sync failed — check internet/login.' : ''}`);
+    }
+
+    const formEl = document.getElementById("donationForm");
+    if (formEl) formEl.reset();
+    const txRef = document.getElementById("transactionRef");
+    if (txRef) txRef.value = "";
+    const utrBadge = document.getElementById("utrStatusBadge");
+    if (utrBadge) {
+      utrBadge.innerText = "0/12 digits required";
+      utrBadge.className = "text-[10px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300";
+    }
+    setPaymentMode("CASH");
+    updateNextReceiptNumber();
+  } catch (err) {
+    console.error("handleDonationSubmit error:", err);
+    alert("⚠️ Could not generate receipt: " + (err?.message || "Unexpected error. Please try again."));
+  } finally {
+    restoreSubmitBtn();
   }
-  setPaymentMode("CASH");
-  updateNextReceiptNumber();
 }
 
 function getSafeLiveBaseUrl() {
@@ -1281,8 +1349,57 @@ function getCleanWhatsAppPhone(rawPhone) {
   return digits;
 }
 
+function buildWhatsAppShareUrl(item) {
+  if (!item) return "";
+  const cleanPhone = getCleanWhatsAppPhone(item.phone);
+  if (!cleanPhone || cleanPhone.length < 10) return "";
+  const encodedMsg = encodeURIComponent(formatWhatsAppReceipt(item));
+  const ua = navigator.userAgent || "";
+  const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  return isMobileDevice
+    ? `https://wa.me/${cleanPhone}?text=${encodedMsg}`
+    : `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`;
+}
+
+function updateReceiptWhatsAppReadyBar(item, cloudSynced = true) {
+  const bar = document.getElementById("receiptWhatsAppReadyBar");
+  const summaryEl = document.getElementById("receiptReadySummaryText");
+  const syncBadge = document.getElementById("receiptCloudSyncBadge");
+  const anchor = document.getElementById("directWhatsAppSendAnchor");
+  if (!bar) return;
+
+  const waUrl = buildWhatsAppShareUrl(item);
+  if (summaryEl) {
+    summaryEl.innerText = `Receipt ${item.receiptNo} ready for ${item.donorName} (₹${item.amount})`;
+  }
+  if (syncBadge) {
+    if (cloudSynced || !supabaseClient) {
+      syncBadge.innerText = supabaseClient ? "✓ Cloud Saved" : "Saved Locally";
+      syncBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0";
+    } else {
+      syncBadge.innerText = "⚠️ Local Only (Cloud Sync Failed)";
+      syncBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 shrink-0";
+    }
+  }
+  if (anchor) {
+    if (waUrl) {
+      anchor.href = waUrl;
+      anchor.classList.remove("hidden");
+    } else {
+      anchor.href = "#";
+      anchor.classList.add("hidden");
+    }
+  }
+
+  bar.classList.remove("hidden");
+  lucide.createIcons();
+  try {
+    bar.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) {}
+}
+
 // Share receipt directly to WhatsApp with donor's phone number fetched automatically (PC/Laptop + Mobile)
-function shareReceiptPdfOnWhatsApp(item = null) {
+function shareReceiptPdfOnWhatsApp(item = null, options = {}) {
   // 1. Resolve item from parameter or active receipt preview
   if (!item) {
     const docReceiptNo = document.getElementById("receiptDocNo")?.innerText?.trim();
@@ -1332,41 +1449,16 @@ function shareReceiptPdfOnWhatsApp(item = null) {
     return;
   }
 
-  // Format the official receipt text with direct PDF download link
-  const receiptMsg = formatWhatsAppReceipt(item);
-  const encodedMsg = encodeURIComponent(receiptMsg);
+  const waUrl = buildWhatsAppShareUrl({ ...item, phone: cleanPhone });
+  if (!waUrl) return;
 
-  // Detect PC / Laptop vs Mobile phone (robust check supporting all mobile browsers & desktop mode)
-  const ua = navigator.userAgent || "";
-  const isTouchScreen = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-  const isMobileUa = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|mobile|CriOS/i.test(ua);
-  const isSmallScreen = window.innerWidth <= 1024 || window.screen.width <= 1024;
-  const isMobile = isMobileUa || (isTouchScreen && isSmallScreen);
+  // Attempt to open WhatsApp in a new tab/app; keep directWhatsAppSendAnchor visible as 1-tap fallback
+  const opened = window.open(waUrl, "_blank", "noopener,noreferrer");
 
-  const nativeWhatsAppUri = `whatsapp://send?phone=${cleanPhone}&text=${encodedMsg}`;
-
-  if (isMobile) {
-    // ON MOBILE PHONES & TABLETS (Android & iOS):
-    // Directly launch the operator's installed WhatsApp / WhatsApp Business app!
-    // Never redirect to web.whatsapp.com or api.whatsapp.com on mobile.
-    window.location.href = nativeWhatsAppUri;
-
-    // Direct anchor click trigger for specialized Android mobile WebViews
-    const link = document.createElement("a");
-    link.href = nativeWhatsAppUri;
-    document.body.appendChild(link);
-    link.click();
-    setTimeout(() => {
-      try { document.body.removeChild(link); } catch (e) {}
-    }, 500);
-  } else {
-    // ON PC / LAPTOP:
-    // Open web.whatsapp.com directly in a new tab so chat loads automatically
-    const webWhatsAppUrl = `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`;
-    const win = window.open(webWhatsAppUrl, "_blank", "noopener,noreferrer");
-    if (!win || win.closed || typeof win.closed === "undefined") {
-      window.location.href = webWhatsAppUrl;
-    }
+  if (options && options.fromAsyncSubmit && !opened) {
+    // Note: when `noopener` is used OR when the browser blocks post-await popups, window.open returns null.
+    // Never navigate the current dashboard away with window.location.href; the visible #receiptWhatsAppReadyBar lets the operator tap directly!
+    console.log("WhatsApp link ready in #receiptWhatsAppReadyBar:", waUrl);
   }
 }
 
@@ -2632,7 +2724,7 @@ function getSafeAuthRedirectUrl() {
   if (saved && (saved.startsWith("https://") || saved.startsWith("http://"))) {
     return saved.replace(/\/+$/, "");
   }
-  return "https://utsav-ledger.vercel.app";
+  return "https://shivajiraje.vercel.app";
 }
 
 async function handleAdminPinSubmit(e) {
