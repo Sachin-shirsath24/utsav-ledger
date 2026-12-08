@@ -2635,6 +2635,17 @@ function closeAdminPinModal() {
   document.getElementById("adminPinModal").classList.add("hidden");
 }
 
+function getSafeAuthRedirectUrl() {
+  if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+    return window.location.origin + window.location.pathname;
+  }
+  const saved = (localStorage.getItem("utsav_live_url") || "").trim();
+  if (saved && (saved.startsWith("https://") || saved.startsWith("http://"))) {
+    return saved.replace(/\/+$/, "");
+  }
+  return "https://utsav-ledger.vercel.app";
+}
+
 async function handleAdminPinSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
   const lockState = getAuthLockState("admin");
@@ -2688,18 +2699,26 @@ async function handleAdminPinSubmit(e) {
         authUser = signInData.user;
       } else {
         const fullName = (nameInput ? nameInput.value.trim() : "") || "मुख्य ऍडमिन";
+        const redirectUrl = getSafeAuthRedirectUrl();
         const { data: signUpData, error: signUpErr } = await supabaseClient.auth.signUp({
           email,
           password,
-          options: { data: { full_name: fullName } }
+          options: {
+            data: { full_name: fullName },
+            emailRedirectTo: redirectUrl
+          }
         });
         if (signUpErr) {
           showErr("⚠️ ऍडमिन खाते तयार करताना त्रुटी: " + signUpErr.message);
           return;
         }
         authUser = signUpData?.user || null;
+        if (Array.isArray(authUser?.identities) && authUser.identities.length === 0) {
+          showErr("⚠️ हा ईमेल Supabase Auth मध्ये आधीच आहे, त्यामुळे नवीन कन्फर्मेशन ईमेल पाठवली गेली नाही. कृपया खरा पासवर्ड टाका किंवा Supabase Dashboard → Authentication → Users मधून Confirm/Password अपडेट करा.");
+          return;
+        }
         if (!signUpData?.session) {
-          showErr("✉️ तुमच्या ईमेलवर कन्फर्मेशन लिंक पाठवली आहे! ईमेल कन्फर्म करून पुन्हा लॉगिन करा.");
+          showErr("✉️ तुमच्या ईमेलवर कन्फर्मेशन लिंक पाठवली आहे! ईमेल कन्फर्म करून पुन्हा लॉगिन करा (न आल्यास Supabase Dashboard → Authentication → Users मध्ये Confirm User करा).");
           return;
         }
       }
@@ -4243,7 +4262,7 @@ async function sendRecoveryEmailOtp() {
     _recoveryTargetRole = registeredRole;
     _recoveryVerifiedEmail = email;
 
-    const redirectUrl = window.location.origin + window.location.pathname;
+    const redirectUrl = getSafeAuthRedirectUrl();
     try {
       localStorage.setItem("utsav_pending_pwd_recovery", JSON.stringify({
         email,
