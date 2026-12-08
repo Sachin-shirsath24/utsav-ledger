@@ -9,16 +9,54 @@
 const DEFAULT_SUPABASE_URL = "https://nkbcpqbgmaytqneyphta.supabase.co";
 const DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5rYmNwcWJnbWF5dHFuZXlwaHRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5MjUxODEsImV4cCI6MjEwODUwMTE4MX0.mVtKOt_mSNOIn-xW4fCSj45gCnYx6bnfH2alGh2CA-E";
 
+function purgePersistedAuthTokens(targetStorage) {
+  if (!targetStorage) return;
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < targetStorage.length; i++) {
+      const k = targetStorage.key(i);
+      if (k && ((k.startsWith("sb-") && k.includes("-auth-token")) || k === "supabase.auth.token")) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach(k => targetStorage.removeItem(k));
+  } catch (e) {}
+}
+
+function getTabAuthStorage() {
+  try {
+    const testKey = "__utsav_tab_test__";
+    window.sessionStorage.setItem(testKey, "1");
+    window.sessionStorage.removeItem(testKey);
+    return window.sessionStorage;
+  } catch (e) {
+    const mem = new Map();
+    return {
+      getItem: k => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => { mem.set(k, String(v)); },
+      removeItem: k => { mem.delete(k); }
+    };
+  }
+}
+
 function initSupabaseFromStorage() {
-  // Always pin to the verified project endpoint; purge any untrusted localStorage overrides
+  // Always pin to the verified project endpoint; purge untrusted overrides & persistent localStorage auth tokens
   try {
     localStorage.removeItem("utsav_sb_url");
     localStorage.removeItem("utsav_sb_key");
+    purgePersistedAuthTokens(window.localStorage);
   } catch (e) {}
 
   try {
-    supabaseClient = supabase.createClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_KEY);
-    console.log("✅ Supabase client initialized");
+    supabaseClient = supabase.createClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_KEY, {
+      auth: {
+        storage: getTabAuthStorage(),
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true
+      }
+    });
+    console.log("✅ Supabase client initialized (tab-scoped sessionStorage auth)");
 
     // Verify database connectivity against public-readable expenses table
     supabaseClient.from("expenses_simple").select("id").limit(1).then(({ error }) => {
@@ -2856,6 +2894,8 @@ function clearCachedSessionStorage() {
     ["utsav_collections", "utsav_expenses", "utsav_volunteers", "utsav_audit_logs"].forEach(k => {
       localStorage.removeItem(k);
     });
+    purgePersistedAuthTokens(window.localStorage);
+    purgePersistedAuthTokens(window.sessionStorage);
   } catch (e) {}
   collections = [];
   expenses = [];
