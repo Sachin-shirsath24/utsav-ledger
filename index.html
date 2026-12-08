@@ -517,28 +517,28 @@
         </div>
         <h3 class="text-xl font-black text-slate-900 font-royal">कार्यकर्ता अधिकृत लॉगिन</h3>
         <p class="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-          पावती फाडण्यासाठी तुमचा नोंदणीकृत <strong>Email ID किंवा मोबाईल नंबर</strong> आणि पासवर्ड / ६-अंकी कोड प्रविष्ट करा.
+          पावती फाडण्यासाठी तुमचा नोंदणीकृत <strong>Email ID</strong> आणि पासवर्ड प्रविष्ट करा (पहिल्यांदाच लॉगिनसाठी खालील Email OTP वापरा).
         </p>
 
         <form onsubmit="handleVolunteerLogin(event)" class="space-y-4 mt-6 text-left">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">नोंदणीकृत Email ID किंवा मोबाईल नंबर *</label>
+            <label class="block text-xs font-bold text-slate-700 mb-1">नोंदणीकृत Email ID *</label>
             <div class="relative">
-              <i data-lucide="user-check" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-              <input type="text" id="volLoginPhone" required placeholder="ईमेल किंवा १० अंकी मोबाइल नंबर" maxlength="80" class="w-full pl-10 pr-3 py-2.5 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-bhagwa-500 focus:outline-none bg-slate-50 font-mono">
+              <i data-lucide="mail" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input type="email" id="volLoginPhone" required placeholder="उदा. name@gmail.com" maxlength="120" class="w-full pl-10 pr-3 py-2.5 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-bhagwa-500 focus:outline-none bg-slate-50 font-mono">
             </div>
           </div>
 
           <div>
             <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-700">पासवर्ड / ६-अंकी सिक्रेट कोड *</label>
+              <label class="block text-xs font-bold text-slate-700">पासवर्ड *</label>
               <button type="button" onclick="openForgotPasswordModal('VOLUNTEER')" class="text-[11px] font-bold text-bhagwa-700 hover:text-bhagwa-900 hover:underline">
-                पासवर्ड विसरलात? (Forgot Password)
+                पासवर्ड सेट करा / विसरलात? (Email OTP)
               </button>
             </div>
             <div class="relative">
               <i data-lucide="key-round" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-              <input type="password" id="volLoginCode" required placeholder="पासवर्ड किंवा ६-अंकी कोड" maxlength="64" class="w-full pl-10 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-bhagwa-500 focus:outline-none bg-slate-50 font-mono">
+              <input type="password" id="volLoginCode" required placeholder="तुमचा पासवर्ड" maxlength="64" class="w-full pl-10 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-bhagwa-500 focus:outline-none bg-slate-50 font-mono">
               <button type="button" onclick="toggleVolLoginPasswordVisibility()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
                 <i id="volLoginEyeIcon" data-lucide="eye" class="w-4 h-4"></i>
               </button>
@@ -1820,7 +1820,7 @@
     </div>
   </div>
 
-  <!-- ADMIN PIN / EMAIL AUTH VERIFICATION MODAL -->
+  <!-- ADMIN EMAIL + PASSWORD AUTH VERIFICATION MODAL -->
   <div id="adminPinModal" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 text-center">
       <div class="w-12 h-12 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto mb-3">
@@ -1828,24 +1828,28 @@
       </div>
       <h3 id="adminPinModalTitle" class="text-base font-extrabold text-slate-800">सुरक्षित ऍडमिन प्रमाणीकरण</h3>
       <p id="adminPinModalDesc" class="text-xs text-slate-500 mt-1">
-        UPI खाते किंवा सिस्टीम सेटिंग्ज बदलण्यासाठी मुख्य ऍडमिनचा गुप्त <strong>Security PIN / Password</strong> आवश्यक आहे.
+        UPI खाते किंवा सिस्टीम सेटिंग्ज बदलण्यासाठी मुख्य ऍडमिनचा नोंदणीकृत <strong>Email ID व Password</strong> आवश्यक आहे.
       </p>
 
       <form onsubmit="handleAdminPinSubmit(event)" class="mt-4 space-y-3">
-        <div id="adminEmailSetupBox" class="hidden text-left">
-          <label class="block text-[11px] font-bold text-slate-700 mb-1">ऍडमिन Recovery ईमेल (Forgot Password साठी):</label>
-          <input type="email" id="adminSetupEmailInput" placeholder="admin@gmail.com" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-bhagwa-500 bg-slate-50">
+        <div id="adminBootstrapNameBox" class="hidden text-left">
+          <label class="block text-[11px] font-bold text-slate-700 mb-1">मुख्य ऍडमिनचे नाव (First-Time Setup):</label>
+          <input type="text" id="adminBootstrapNameInput" placeholder="उदा. मुख्य ऍडमिन" maxlength="80" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-bhagwa-500 bg-slate-50">
+        </div>
+        <div class="text-left">
+          <label class="block text-[11px] font-bold text-slate-700 mb-1">ऍडमिन Email ID *</label>
+          <input type="email" id="adminAuthEmailInput" required placeholder="admin@gmail.com" maxlength="120" class="w-full text-xs px-3 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-bhagwa-500 bg-slate-50 font-mono">
         </div>
         <div>
           <div class="flex items-center justify-between mb-1">
-            <label id="adminPinModalLabel" class="block text-[11px] font-bold text-slate-700 text-left">ऍडमिन गुप्त पिन / पासवर्ड:</label>
+            <label id="adminPinModalLabel" class="block text-[11px] font-bold text-slate-700 text-left">ऍडमिन पासवर्ड:</label>
             <button type="button" onclick="openForgotPasswordModal('ADMIN')" class="text-[11px] font-bold text-bhagwa-700 hover:underline">
-              पासवर्ड विसरलात?
+              पासवर्ड सेट करा / विसरलात?
             </button>
           </div>
-          <input type="password" id="adminPinInput" required placeholder="••••••" maxlength="64" class="w-full text-center text-lg tracking-wider font-mono font-bold py-2.5 border-2 border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-bhagwa-500">
+          <input type="password" id="adminPinInput" required placeholder="••••••••" minlength="6" maxlength="64" class="w-full text-center text-base tracking-wider font-mono font-bold py-2.5 border-2 border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-bhagwa-500">
         </div>
-        <p id="pinErrorMsg" class="hidden text-xs text-rose-600 font-semibold">चुकीचा पिन / पासवर्ड! कार्यकर्ता हा डेटा बदलू शकत नाही.</p>
+        <p id="pinErrorMsg" class="hidden text-xs text-rose-600 font-semibold">चुकीचा ईमेल किंवा पासवर्ड! कार्यकर्ता हा डेटा बदलू शकत नाही.</p>
         
         <div class="flex gap-2 pt-2">
           <button type="button" onclick="closeAdminPinModal()" class="flex-1 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">रद्द करा</button>
@@ -2039,19 +2043,20 @@
                 <input type="tel" id="newVolPhone" placeholder="10 अंकी मोबाइल" class="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">
               </div>
               <div>
-                <label class="block font-semibold text-slate-600 mb-0.5">ईमेल आयडी (Email Auth / Reset साठी)</label>
-                <input type="email" id="newVolEmail" placeholder="उदा. akash@gmail.com" class="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">
+                <label class="block font-semibold text-slate-600 mb-0.5">ईमेल आयडी (Supabase Auth लॉगिनसाठी) *</label>
+                <input type="email" id="newVolEmail" required placeholder="उदा. akash@gmail.com" class="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">
               </div>
               <div>
                 <label class="block font-semibold text-slate-600 mb-0.5">नेमून दिलेला परिसर (Area)</label>
                 <input type="text" id="newVolArea" placeholder="उदा. Wing C & D" class="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">
               </div>
               <div>
-                <div class="flex items-center justify-between mb-0.5">
-                  <label class="block font-semibold text-slate-600 text-[11px]">पासवर्ड / सिक्रेट कोड *</label>
-                  <button type="button" onclick="generateRandomVolCode()" class="text-[10px] text-bhagwa-700 font-bold hover:underline">🎲 कोड तयार करा</button>
-                </div>
-                <input type="text" id="newVolCode" placeholder="उदा. 748291 किंवा पासवर्ड" maxlength="32" class="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-mono font-bold">
+                <label class="block font-semibold text-slate-600 mb-0.5">भूमिका (Role) *</label>
+                <select id="newVolRole" class="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold">
+                  <option value="VOLUNTEER">VOLUNTEER (कार्यकर्ता)</option>
+                  <option value="TREASURER">TREASURER (खजिनदार)</option>
+                  <option value="ADMIN">ADMIN (मुख्य ऍडमिन)</option>
+                </select>
               </div>
               <div>
                 <label class="block font-semibold text-slate-600 mb-0.5">प्रोफाइल फोटो (Photo)</label>
@@ -2073,19 +2078,18 @@
           <div>
             <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
               <h4 class="font-bold text-slate-700">नोंदणीकृत कार्यकर्ते (Active Volunteers)</h4>
-              <button type="button" onclick="regenerateAllVolunteerCodes()" class="text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-2xs transition">
-                <i data-lucide="refresh-cw" class="w-3 h-3 text-amber-700"></i>
-                <span>प्रत्येकाला स्वतंत्र युनिक कोड द्या</span>
-              </button>
+              <span class="text-[10px] bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold px-2.5 py-1 rounded-lg">
+                🔐 प्रत्येक सदस्य स्वतःच्या Email + Password / OTP ने लॉगिन करतो
+              </span>
             </div>
             <div class="border border-slate-200 rounded-xl overflow-hidden">
               <table class="w-full text-left text-xs">
                 <thead>
                   <tr class="bg-slate-100 text-slate-600 font-semibold border-b border-slate-200">
                     <th class="p-2.5">नाव</th>
-                    <th class="p-2.5">मोबाइल</th>
+                    <th class="p-2.5">मोबाइल व ईमेल</th>
                     <th class="p-2.5">परिसर</th>
-                    <th class="p-2.5">सिक्रेट कोड (Admin Only)</th>
+                    <th class="p-2.5">भूमिका व Auth स्थिती</th>
                     <th class="p-2.5">एकूण जमा केलेली वर्गणी</th>
                     <th class="p-2.5 text-center">कृती</th>
                   </tr>
@@ -2106,7 +2110,7 @@
           <!-- Change Admin Email & Master PIN/Password -->
           <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
             <h4 class="font-bold text-slate-800 flex items-center gap-1.5">
-              <i data-lucide="key-round" class="w-4 h-4 text-slate-600"></i> ऍडमिन ईमेल व सिक्युरिटी पिन / पासवर्ड
+              <i data-lucide="key-round" class="w-4 h-4 text-slate-600"></i> ऍडमिन ईमेल व पासवर्ड (Supabase Auth)
             </h4>
             <div>
               <label class="block font-semibold text-slate-700 mb-0.5">ऍडमिन ईमेल आयडी (Forgot Password व Email OTP साठी)</label>
@@ -2114,12 +2118,12 @@
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
-                <label class="block font-semibold text-slate-700 mb-0.5">नवीन पिन / पासवर्ड</label>
-                <input type="password" id="newAdminPinInput" placeholder="किमान ६ अक्षरे/अंक" maxlength="64" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono">
+                <label class="block font-semibold text-slate-700 mb-0.5">नवीन पासवर्ड (किमान ६ अक्षरे)</label>
+                <input type="password" id="newAdminPinInput" placeholder="किमान ६ अक्षरे/अंक" minlength="6" maxlength="64" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono">
               </div>
               <div>
-                <label class="block font-semibold text-slate-700 mb-0.5">पिन / पासवर्ड कन्फर्म करा</label>
-                <input type="password" id="confirmAdminPinInput" placeholder="पुन्हा टाका" maxlength="64" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono">
+                <label class="block font-semibold text-slate-700 mb-0.5">पासवर्ड कन्फर्म करा</label>
+                <input type="password" id="confirmAdminPinInput" placeholder="पुन्हा टाका" minlength="6" maxlength="64" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono">
               </div>
             </div>
           </div>
@@ -2169,9 +2173,10 @@
       <!-- Modal Footer -->
       <div class="flex justify-between items-center pt-3 border-t border-slate-100">
         <span class="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
-          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i> ऍडमिन मोड सक्रिय
+          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i> ऍडमिन मोड सक्रिय (JWT Verified)
         </span>
         <div class="flex gap-2">
+          <button type="button" onclick="logoutAdmin()" class="px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg">लॉगआउट</button>
           <button onclick="closeConfigModal()" class="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">बंद करा</button>
           <button onclick="saveAdminSettings()" class="px-4 py-2 text-xs font-bold bg-bhagwa-600 hover:bg-bhagwa-700 text-white rounded-lg shadow">सर्व बदल सेव्ह करा</button>
         </div>
@@ -2433,6 +2438,6 @@
   </footer>
 
   <!-- App Script with cache-busting -->
-  <script defer src="app.js?v=5.4"></script>
+  <script defer src="app.js?v=5.5"></script>
 </body>
 </html>

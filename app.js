@@ -64,6 +64,7 @@ let volunteers = [];
 let galleryItems = [];
 let currentReceiptNumber = "SJ-2027-0001";
 let supabaseClient = null;
+let currentAuthProfile = null; // Verified strictly via Supabase Auth JWT + sync_my_auth_profile RPC
 
 // -----------------------------------------------------------------------------
 // CORE UTILITIES: XSS Protection & Indian Standard Time (IST) Helpers
@@ -159,9 +160,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     expenseDateInput.value = getLocalDateIso();
   }
 
-  // 3. If Supabase is connected, automatically fetch latest cloud data & subscribe to live updates
+  // 3. If Supabase is connected, restore verified Auth session, fetch cloud data & subscribe
   if (sbConnected) {
-    syncLocalConfigToSupabase();
+    await refreshAuthSessionProfile();
     await loadFromSupabase();
     subscribeToSupabaseChanges();
     initAuthRecoveryListener();
@@ -232,6 +233,12 @@ function loadOrgBrandSettings() {
 }
 
 function loadVolunteers() {
+  // Purge legacy insecure secret code caches from localStorage
+  try {
+    localStorage.removeItem("utsav_vol_secret_codes");
+    localStorage.removeItem("utsav_active_volunteer_id");
+  } catch (e) {}
+
   const stored = localStorage.getItem("utsav_volunteers");
   const deletedVols = getDeletedVolunteers();
 
@@ -239,17 +246,17 @@ function loadVolunteers() {
     try {
       volunteers = JSON.parse(stored);
       if (!Array.isArray(volunteers)) volunteers = [];
-      // Clean out deleted volunteers and old dummy demo entries
       volunteers = volunteers.filter(v =>
         v &&
+        v.id &&
         v.id !== "vol-1" &&
         v.id !== "vol-2" &&
         v.id !== "vol-3" &&
-        !v.name.includes("रोहित पाटील") &&
-        !v.name.includes("अनिकेत शिंदे") &&
-        !v.name.includes("स्वप्नील गायकवाड") &&
         !deletedVols.includes(v.id)
-      );
+      ).map(v => {
+        const { secretCode, pin, ...safeVol } = v;
+        return safeVol;
+      });
     } catch (e) {
       volunteers = [];
     }
@@ -257,41 +264,6 @@ function loadVolunteers() {
     volunteers = [];
   }
 
-  // Load any cached volunteer secret codes
-  let secretCodesMap = {};
-  try {
-    secretCodesMap = JSON.parse(localStorage.getItem("utsav_vol_secret_codes") || "{}");
-  } catch (e) {
-    secretCodesMap = {};
-  }
-
-  // If no volunteers remain or empty, default to the user's authentic volunteer: शिरसाठ सचिन (unless explicitly deleted)
-  if (volunteers.length === 0 && !deletedVols.includes("vol-sachin")) {
-    volunteers = [
-      { id: "vol-sachin", name: "शिरसाठ सचिन", phone: "9822000000", area: "मुख्य कमिटी", secretCode: "190227" }
-    ];
-  }
-
-  // Ensure every active volunteer has an assigned, distinct and unique 6-digit secret code
-  const usedCodes = new Set();
-  volunteers.forEach((v) => {
-    let code = v.secretCode || secretCodesMap[v.id];
-    // Avoid duplicate or default collisions (each volunteer must have their own unique code)
-    if (!code || usedCodes.has(code.toUpperCase())) {
-      if (v.id === "vol-sachin" && !usedCodes.has("190227")) {
-        code = "190227";
-      } else {
-        do {
-          code = Math.floor(100000 + Math.random() * 900000).toString();
-        } while (usedCodes.has(code));
-      }
-    }
-    v.secretCode = code;
-    secretCodesMap[v.id] = code;
-    usedCodes.add(code.toUpperCase());
-  });
-
-  localStorage.setItem("utsav_vol_secret_codes", JSON.stringify(secretCodesMap));
   localStorage.setItem("utsav_volunteers", JSON.stringify(volunteers));
   populateVolunteerDropdown();
   renderAdminVolunteersTable();
@@ -299,46 +271,40 @@ function loadVolunteers() {
 }
 
 function saveVolunteers(volToSync = null) {
-  // Update secret codes map
-  const secretCodesMap = {};
-  volunteers.forEach(v => {
-    if (v.id && v.secretCode) secretCodesMap[v.id] = v.secretCode;
+  const sanitized = volunteers.map(v => {
+    const { secretCode, pin, ...safeVol } = v;
+    return safeVol;
   });
-  localStorage.setItem("utsav_vol_secret_codes", JSON.stringify(secretCodesMap));
+  volunteers = sanitized;
   localStorage.setItem("utsav_volunteers", JSON.stringify(volunteers));
   populateVolunteerDropdown();
   renderAdminVolunteersTable();
   renderPublicVolunteers();
 
-  // Cloud sync to Supabase if connected
-  if (supabaseClient) {
+  // Cloud sync to Supabase only when authenticated as ADMIN
+  if (supabaseClient && isCurrentUserAdmin()) {
     if (volToSync) {
       syncVolunteerToSupabase(volToSync);
     } else {
       volunteers.forEach(v => syncVolunteerToSupabase(v));
     }
-    syncVolunteerCodesToCloud();
   }
 }
 
 async function syncVolunteerToSupabase(vol) {
-  if (!supabaseClient || !vol) return false;
+  if (!supabaseClient || !vol || !isCurrentUserAdmin()) return false;
   const payload = {
     id: vol.id,
     full_name: vol.name,
     phone: vol.phone || "",
-    email: vol.email || "",
+    email: (vol.email || "").toLowerCase().trim(),
     area: vol.area || "",
+    role: (vol.role || "VOLUNTEER").toUpperCase(),
     photo_url: vol.photoUrl || "",
     is_active: true
   };
   try {
-    let { error } = await supabaseClient.from("volunteers_simple").upsert(payload, { onConflict: "id" });
-    if (error && error.message && error.message.toLowerCase().includes("email")) {
-      // Backward compatibility if volunteers_simple.email column hasn't been added via SQL yet
-      const { email, ...legacyPayload } = payload;
-      ({ error } = await supabaseClient.from("volunteers_simple").upsert(legacyPayload, { onConflict: "id" }));
-    }
+    const { error } = await supabaseClient.from("volunteers_simple").upsert(payload, { onConflict: "id" });
     if (error) {
       console.warn("Supabase volunteer sync note:", error.message);
       return false;
@@ -396,9 +362,9 @@ function renderPublicVolunteers() {
         </div>
 
         <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-          <a href="tel:${escapeHtml(safeTel)}" class="text-[11px] font-mono font-semibold text-slate-600 hover:text-bhagwa-700 flex items-center gap-1">
-            <i data-lucide="phone" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(v.phone)}
-          </a>
+          ${safeTel
+            ? `<a href="tel:${escapeHtml(safeTel)}" class="text-[11px] font-mono font-semibold text-slate-600 hover:text-bhagwa-700 flex items-center gap-1"><i data-lucide="phone" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(v.phone)}</a>`
+            : `<span class="text-[11px] font-semibold text-slate-500 flex items-center gap-1"><i data-lucide="shield-check" class="w-3 h-3 text-emerald-600"></i> ${escapeHtml(v.role || "अधिकृत कार्यकर्ता")}</span>`}
           <span class="font-extrabold text-emerald-700">₹${totalAmount.toLocaleString("en-IN")}</span>
         </div>
       </div>
@@ -549,10 +515,9 @@ function saveCollections(recordToSync = null) {
   localStorage.setItem("utsav_collections", JSON.stringify(collections));
   updateLiveStats();
   renderCollectionsTable();
-  // Auto-sync latest entry to Supabase if connected
-  if (supabaseClient && collections.length > 0) {
-    const toSync = recordToSync || collections[0];
-    syncCollectionToSupabase(toSync);
+  // Auto-sync explicit new entry to Supabase when authenticated
+  if (supabaseClient && recordToSync && getActiveLoggedInVolunteer()) {
+    syncCollectionToSupabase(recordToSync);
   }
 }
 
@@ -574,10 +539,9 @@ function saveExpenses(recordToSync = null) {
   }
   updateLiveStats();
   renderExpensesTable();
-  // Auto-sync latest entry to Supabase if connected
-  if (supabaseClient && expenses.length > 0) {
-    const toSync = recordToSync || expenses[0];
-    syncExpenseToSupabase(toSync);
+  // Auto-sync explicit new entry to Supabase when authenticated
+  if (supabaseClient && recordToSync && getActiveLoggedInVolunteer()) {
+    syncExpenseToSupabase(recordToSync);
   }
 }
 
@@ -973,7 +937,7 @@ async function handleDonationSubmit(e) {
 
   const activeVol = getActiveLoggedInVolunteer();
   if (!activeVol) {
-    alert("⚠️ केवळ अधिकृत लॉगिन केलेले कार्यकर्तेच पावती फाडू शकतात!\nकृपया आधी आपला नोंदणीकृत मोबाईल व ६-अंकी सिक्रेट कोड टाकून लॉगिन करा.");
+    alert("⚠️ केवळ अधिकृत लॉगिन केलेले कार्यकर्तेच पावती फाडू शकतात!\nकृपया आधी आपला नोंदणीकृत Email ID व पासवर्ड टाकून लॉगिन करा.");
     checkVolunteerAuthUI();
     return;
   }
@@ -1488,38 +1452,17 @@ ${directReceiptLink}
 || जय भवानी | जय शिवाजी ||`;
 }
 
-function isAuthorizedToShareReceipt(enteredPin) {
-  if (!enteredPin) return false;
-  const clean = enteredPin.trim();
-
-  // 1. Check Master Admin PIN
-  if (isCorrectAdminPin(clean)) {
-    return true;
-  }
-
-  // 2. Check any registered Volunteer Secret Code
-  const cleanUpper = clean.toUpperCase();
-  const matchedVolunteer = volunteers.find(v => {
-    const vCode = (v.secretCode || "190227").toUpperCase();
-    return vCode === cleanUpper;
-  });
-
-  if (matchedVolunteer) {
-    return true;
-  }
-
-  return false;
+function isAuthorizedToShareReceipt() {
+  return Boolean(getActiveLoggedInVolunteer());
 }
 
 function resendWhatsApp(id) {
   const item = collections.find(c => c.id === id);
   if (!item) return;
 
-  const enteredPin = prompt(`🔒 सुरक्षेसाठी पिन आवश्यक:\n\nपावती WhatsApp वर पुन्हा पाठवण्यासाठी ऍडमिन पिन किंवा अधिकृत कार्यकर्ता ६-अंकी कोड प्रविष्ट करा :`);
-  if (enteredPin === null) return;
-
-  if (!isAuthorizedToShareReceipt(enteredPin)) {
-    alert("🚨 अनधिकृत कृती! चुकीचा पिन किंवा कार्यकर्ता कोड.\nपावती WhatsApp वर पाठवण्याचा अधिकार केवळ ऍडमिन किंवा अधिकृत कार्यकर्त्यांनाच आहे.");
+  if (!isAuthorizedToShareReceipt()) {
+    alert("🔒 अनधिकृत कृती! पावती WhatsApp वर पाठवण्यासाठी कृपया आधी अधिकृत कार्यकर्ता किंवा ऍडमिन खात्याने लॉगिन करा.");
+    switchTab("donation");
     return;
   }
 
@@ -1932,6 +1875,13 @@ function previewBillImage(e) {
 function handleExpenseSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
 
+  const activeVol = getActiveLoggedInVolunteer();
+  if (!activeVol) {
+    alert("🔒 अनधिकृत कृती! खर्च नोंदवण्यासाठी कृपया आधी अधिकृत कार्यकर्ता किंवा ऍडमिन खात्याने लॉगिन करा.");
+    switchTab("donation");
+    return;
+  }
+
   try {
     const categoryEl = document.getElementById("expenseCategory");
     const vendorEl = document.getElementById("expenseVendor");
@@ -1974,7 +1924,7 @@ function handleExpenseSubmit(e) {
       unmarkExpenseAsDeleted(newExpense.id);
     }
     expenses.unshift(newExpense);
-    saveExpenses();
+    saveExpenses(newExpense);
 
     alert(`✅ खर्च नोंद यशस्वी झाली!\n\nदुकानदार/वेंडर: ${newExpense.vendor}\nरक्कम: ₹${newExpense.amount.toLocaleString("en-IN")}\nवर्गवारी: ${newExpense.category}`);
     
@@ -2228,47 +2178,77 @@ function renderCollectionsTable(filterQuery = "") {
   });
 }
 
-function adminVerifyUtr(id) {
+async function adminVerifyUtr(id) {
   const item = collections.find(c => c.id === id);
   if (!item) return;
 
-  const pin = prompt("बँक SMS/स्टेटमेंटशी खात्री करण्यासाठी खजिनदार/ऍडमिन पिन टाका:");
-  if (!isCorrectAdminPin(pin)) {
-    alert("⚠️ चुकीचा पिन!");
+  if (!isCurrentUserAdminOrTreasurer()) {
+    alert("🔒 फक्त मुख्य ऍडमिन किंवा खजिनदार (Treasurer) लॉगिन आवश्यक आहे! कृपया ऍडमिन खात्याने लॉगिन करा.");
+    promptAdminPin();
+    return;
+  }
+
+  if (!supabaseClient) {
+    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    return;
+  }
+
+  const { error } = await supabaseClient.rpc("admin_verify_utr_rpc", {
+    p_id: id,
+    p_approve: true,
+    p_reason: null
+  });
+
+  if (error) {
+    alert("🚨 सर्व्हर पडताळणी त्रुटी: " + error.message);
     return;
   }
 
   item.status = "RECEIVED";
-  item.verifiedBy = "खजिनदार";
+  item.verifiedBy = currentAuthProfile?.name || "खजिनदार";
   item.verifiedAt = new Date().toISOString();
-  saveCollections(item);
-  if (typeof logAuditEvent === "function") {
-    logAuditEvent("UTR_VERIFY", "COLLECTION", item.id, { receiptNo: item.receiptNo, utr: item.transactionRef }, "खजिनदार");
-  }
+  localStorage.setItem("utsav_collections", JSON.stringify(collections));
+  updateLiveStats();
+  renderCollectionsTable();
   alert(`✓ पावती क्र. ${item.receiptNo} (UTR: ${item.transactionRef}) अधिकृतपणे बँकेत तपासून सत्यापित (Verified) झाली!`);
 }
 
-function adminRejectFakeUtr(id) {
+async function adminRejectFakeUtr(id) {
   const item = collections.find(c => c.id === id);
   if (!item) return;
 
-  const pin = prompt("बनावट UTR पावती रद्द करण्यासाठी खजिनदार/ऍडमिन पिन टाका:");
-  if (!isCorrectAdminPin(pin)) {
-    alert("⚠️ चुकीचा पिन!");
+  if (!isCurrentUserAdminOrTreasurer()) {
+    alert("🔒 फक्त मुख्य ऍडमिन किंवा खजिनदार (Treasurer) लॉगिन आवश्यक आहे! कृपया ऍडमिन खात्याने लॉगिन करा.");
+    promptAdminPin();
+    return;
+  }
+
+  if (!supabaseClient) {
+    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
     return;
   }
 
   const reason = prompt("पावती रद्द करण्याचे कारण टाका (उदा. बँकेत UTR आला नाही / बनावट स्क्रीनशॉट):", "बँक खात्यात रक्कम जमा नाही (बनावट UTR)");
   if (!reason) return;
 
-  item.status = "CANCELLED_FAKE";
-  item.cancelledReason = reason;
-  item.cancelledBy = "खजिनदार";
-  item.cancelledAt = new Date().toISOString();
-  saveCollections(item);
-  if (typeof logAuditEvent === "function") {
-    logAuditEvent("RECEIPT_CANCEL", "COLLECTION", item.id, { receiptNo: item.receiptNo, reason: reason }, "खजिनदार");
+  const { error } = await supabaseClient.rpc("admin_verify_utr_rpc", {
+    p_id: id,
+    p_approve: false,
+    p_reason: reason.trim()
+  });
+
+  if (error) {
+    alert("🚨 सर्व्हर त्रुटी: " + error.message);
+    return;
   }
+
+  item.status = "CANCELLED_FAKE";
+  item.cancelledReason = reason.trim();
+  item.cancelledBy = currentAuthProfile?.name || "खजिनदार";
+  item.cancelledAt = new Date().toISOString();
+  localStorage.setItem("utsav_collections", JSON.stringify(collections));
+  updateLiveStats();
+  renderCollectionsTable();
   alert(`❌ बनावट UTR पावती रद्द केली गेली! हिशोबातून ₹${item.amount} रक्कम वजा झाली व ऑडिट लॉग सेव्ह झाला.`);
 }
 
@@ -2299,11 +2279,9 @@ function sendFollowUpReminder(id) {
     return;
   }
 
-  const enteredPin = prompt(`🔒 सुरक्षेसाठी पिन आवश्यक:\n\nफॉलो-अप मेसेज WhatsApp वर पाठवण्यासाठी ऍडमिन पिन किंवा अधिकृत कार्यकर्ता ६-अंकी कोड प्रविष्ट करा :`);
-  if (enteredPin === null) return;
-
-  if (!isAuthorizedToShareReceipt(enteredPin)) {
-    alert("🚨 अनधिकृत कृती! चुकीचा पिन किंवा कार्यकर्ता कोड.\nफॉलो-अप मेसेज पाठवण्याचा अधिकार केवळ ऍडमिन किंवा अधिकृत कार्यकर्त्यांनाच आहे.");
+  if (!isAuthorizedToShareReceipt()) {
+    alert("🔒 अनधिकृत कृती! फॉलो-अप मेसेज पाठवण्यासाठी कृपया आधी अधिकृत कार्यकर्ता किंवा ऍडमिन खात्याने लॉगिन करा.");
+    switchTab("donation");
     return;
   }
 
@@ -2514,106 +2492,67 @@ function exportCollectionsCsv() {
 }
 
 // -----------------------------------------------------------------------------
-// 7. ADMIN SECURITY LOCK (SHA-256 SALTED HASH - ZERO DEFAULT PIN IN SOURCE CODE)
+// 7. SUPABASE AUTHENTICATION & ROLE-BASED ACCESS CONTROL (Option 1: JWT + RLS)
 // -----------------------------------------------------------------------------
-const PIN_SALT = "utsav_ledger_2027_sec_salt_";
 
-function hashPin(pin) {
-  let ascii = PIN_SALT + String(pin || "").trim();
-  function rightRotate(value, amount) { return (value >>> amount) | (value << (32 - amount)); }
-  const mathPow = Math.pow;
-  const maxWord = mathPow(2, 32);
-  let lengthProperty = "length";
-  let i, j;
-  let result = "";
-  let words = [];
-  let asciiBitLength = ascii[lengthProperty] * 8;
-  let hash = [];
-  let k = [];
-  let primeCounter = 0;
-  const isComposite = {};
-  for (let candidate = 2; primeCounter < 64; candidate++) {
-    if (!isComposite[candidate]) {
-      for (i = 0; i < 313; i += candidate) { isComposite[i] = candidate; }
-      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
-      k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
-    }
-  }
-  ascii += "\x80";
-  while (ascii[lengthProperty] % 64 - 56) ascii += "\x00";
-  for (i = 0; i < ascii[lengthProperty]; i++) {
-    j = ascii.charCodeAt(i);
-    words[i >> 2] |= j << ((3 - i) % 4) * 8;
-  }
-  words[words[lengthProperty]] = (asciiBitLength / maxWord) | 0;
-  words[words[lengthProperty]] = asciiBitLength;
-  for (j = 0; j < words[lengthProperty];) {
-    let w = words.slice(j, j += 16);
-    let oldHash = hash;
-    hash = hash.slice(0, 8);
-    for (i = 0; i < 64; i++) {
-      let w15 = w[i - 15], w2 = w[i - 2];
-      let a = hash[0], e = hash[4];
-      let temp1 = hash[7]
-        + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
-        + ((e & hash[5]) ^ ((~e) & hash[6]))
-        + k[i]
-        + (w[i] = (i < 16) ? w[i] : (
-            w[i - 16]
-            + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
-            + w[i - 7]
-            + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
-          ) | 0
-        );
-      let temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
-        + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
-      hash = [(temp1 + temp2) | 0].concat(hash);
-      hash[4] = (hash[4] + temp1) | 0;
-    }
-    for (i = 0; i < 8; i++) {
-      hash[i] = (hash[i] + oldHash[i]) | 0;
-    }
-  }
-  for (i = 0; i < 8; i++) {
-    for (j = 3; j + 1; j--) {
-      let b = (hash[i] >> (j * 8)) & 255;
-      result += ((b < 16) ? "0" : "") + b.toString(16);
-    }
-  }
-  return result;
-}
-
-// Purge any default PIN ("2027") so there is ZERO hardcoded default PIN!
+// Purge any legacy insecure PIN/secret caches from localStorage
 try {
   localStorage.removeItem("utsav_admin_pin");
+  localStorage.removeItem("utsav_admin_pin_hash");
+  localStorage.removeItem("utsav_vol_secret_codes");
+  localStorage.removeItem("utsav_active_volunteer_id");
   if (localStorage.getItem("utsav_upi_id") === "shivajiraje@upi") {
     localStorage.removeItem("utsav_upi_id");
   }
-  const currentHash = localStorage.getItem("utsav_admin_pin_hash");
-  // If it matches the legacy 2027 default hash, purge it so user sets their own custom PIN
-  if (currentHash === "96c1840a0a200bdcb22af57b8832c78999f92c752db3d2afad617341f7de791f") {
-    localStorage.removeItem("utsav_admin_pin_hash");
-  }
 } catch (e) {}
 
-function getStoredAdminPinHash() {
-  return localStorage.getItem("utsav_admin_pin_hash") || null;
+function isCurrentUserAdmin() {
+  return Boolean(currentAuthProfile && currentAuthProfile.role === "ADMIN");
 }
 
-function isCorrectAdminPin(enteredPin) {
-  if (!enteredPin) return false;
-  const cleanPin = String(enteredPin).trim();
-  const storedHash = getStoredAdminPinHash();
-  if (!storedHash) return false; // Zero default PIN! Must be set by user!
-  return hashPin(cleanPin) === storedHash;
+function isCurrentUserAdminOrTreasurer() {
+  return Boolean(currentAuthProfile && (currentAuthProfile.role === "ADMIN" || currentAuthProfile.role === "TREASURER"));
 }
 
-function getAdminPin() {
-  console.warn("getAdminPin() is deprecated for security reasons; use isCorrectAdminPin()");
-  return null;
+async function refreshAuthSessionProfile() {
+  if (!supabaseClient || !supabaseClient.auth) {
+    currentAuthProfile = null;
+    checkVolunteerAuthUI();
+    return null;
+  }
+
+  try {
+    const { data: sessData } = await supabaseClient.auth.getSession();
+    if (!sessData?.session?.user) {
+      currentAuthProfile = null;
+      checkVolunteerAuthUI();
+      return null;
+    }
+
+    const { data: rows, error } = await supabaseClient.rpc("sync_my_auth_profile");
+    if (!error && Array.isArray(rows) && rows.length > 0) {
+      const r = rows[0];
+      currentAuthProfile = {
+        id: r.id,
+        name: r.full_name,
+        phone: r.phone || "",
+        email: r.email || sessData.session.user.email || "",
+        area: r.area || "",
+        role: (r.role || "VOLUNTEER").toUpperCase()
+      };
+    } else {
+      currentAuthProfile = null;
+    }
+  } catch (e) {
+    console.warn("Auth profile sync note:", e);
+    currentAuthProfile = null;
+  }
+
+  checkVolunteerAuthUI();
+  return currentAuthProfile;
 }
 
-// Client-side brute-force protection (5 failed attempts -> 2 minute cooldown)
+// Client-side brute-force UI cooldown (backed by Supabase Auth server-side rate limits)
 function getAuthLockState(scope) {
   try {
     const raw = JSON.parse(localStorage.getItem(`utsav_auth_lock_${scope}`) || "{}");
@@ -2636,7 +2575,7 @@ function recordAuthFailure(scope) {
   const fails = (state.fails || 0) + 1;
   const payload = { fails };
   if (fails >= 5) {
-    payload.lockedUntil = Date.now() + 120000; // 2-minute lock after 5 wrong tries
+    payload.lockedUntil = Date.now() + 120000;
   }
   try { localStorage.setItem(`utsav_auth_lock_${scope}`, JSON.stringify(payload)); } catch (e) {}
   return payload;
@@ -2646,28 +2585,46 @@ function clearAuthFailures(scope) {
   try { localStorage.removeItem(`utsav_auth_lock_${scope}`); } catch (e) {}
 }
 
-function promptAdminPin() {
-  const pinInput = document.getElementById("adminPinInput");
-  if (pinInput) pinInput.value = "";
-  const err = document.getElementById("pinErrorMsg");
-  if (err) err.classList.add("hidden");
+let _adminBootstrapMode = false;
 
+async function promptAdminPin() {
+  if (isCurrentUserAdmin()) {
+    openConfigModal();
+    return;
+  }
+
+  const emailInput = document.getElementById("adminAuthEmailInput");
+  const pinInput = document.getElementById("adminPinInput");
+  const err = document.getElementById("pinErrorMsg");
   const modalDesc = document.getElementById("adminPinModalDesc");
   const modalLabel = document.getElementById("adminPinModalLabel");
   const modalBtn = document.getElementById("adminPinModalBtn");
-  const emailBox = document.getElementById("adminEmailSetupBox");
-  const storedHash = getStoredAdminPinHash();
+  const setupNameBox = document.getElementById("adminBootstrapNameBox");
 
-  if (!storedHash) {
-    if (modalDesc) modalDesc.innerHTML = "⚠️ <strong>कोणताही डिफॉल्ट पिन ठेवलेला नाही.</strong> कृपया प्रथम तुमचा स्वतःचा गुप्त ऍडमिन पिन/पासवर्ड व Recovery Email तयार करा.";
-    if (modalLabel) modalLabel.innerText = "नवीन गुप्त ऍडमिन पिन / पासवर्ड सेट करा:";
-    if (modalBtn) modalBtn.innerText = "पिन सेव्ह करून उघडा";
-    if (emailBox) emailBox.classList.remove("hidden");
+  if (emailInput) emailInput.value = localStorage.getItem("utsav_admin_email") || "";
+  if (pinInput) pinInput.value = "";
+  if (err) err.classList.add("hidden");
+
+  _adminBootstrapMode = false;
+  if (supabaseClient) {
+    try {
+      const { data: needsBootstrap, error: bsErr } = await supabaseClient.rpc("check_admin_bootstrap_needed");
+      if (!bsErr && needsBootstrap === true) {
+        _adminBootstrapMode = true;
+      }
+    } catch (e) {}
+  }
+
+  if (_adminBootstrapMode) {
+    if (modalDesc) modalDesc.innerHTML = "⚠️ <strong>प्रथमच ऍडमिन सेटअप:</strong> अद्याप कोणताही ऍडमिन नोंदणीकृत नाही. तुमचा <strong>Email ID व पासवर्ड</strong> वापरून मुख्य ऍडमिन खाते तयार करा.";
+    if (modalLabel) modalLabel.innerText = "नवीन ऍडमिन पासवर्ड (किमान ६ अक्षरे):";
+    if (modalBtn) modalBtn.innerText = "मुख्य ऍडमिन सेट करा";
+    if (setupNameBox) setupNameBox.classList.remove("hidden");
   } else {
-    if (modalDesc) modalDesc.innerHTML = "UPI खाते किंवा सिस्टीम सेटिंग्ज बदलण्यासाठी मुख्य ऍडमिनचा गुप्त <strong>Security PIN / Password</strong> आवश्यक आहे.";
-    if (modalLabel) modalLabel.innerText = "ऍडमिन गुप्त पिन / पासवर्ड:";
+    if (modalDesc) modalDesc.innerHTML = "UPI खाते किंवा सिस्टीम सेटिंग्ज बदलण्यासाठी मुख्य ऍडमिनचा नोंदणीकृत <strong>Email ID व Password</strong> आवश्यक आहे.";
+    if (modalLabel) modalLabel.innerText = "ऍडमिन पासवर्ड:";
     if (modalBtn) modalBtn.innerText = "लॉग-इन करा";
-    if (emailBox) emailBox.classList.add("hidden");
+    if (setupNameBox) setupNameBox.classList.add("hidden");
   }
 
   document.getElementById("adminPinModal").classList.remove("hidden");
@@ -2682,152 +2639,126 @@ async function handleAdminPinSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
   const lockState = getAuthLockState("admin");
   const err = document.getElementById("pinErrorMsg");
-  if (lockState.locked) {
+  const showErr = (msg) => {
     if (err) {
-      err.innerText = `⏳ अनेक चुकीच्या प्रयत्नांमुळे लॉगिन तात्पुरते लॉक आहे. कृपया ${lockState.remainingSec} सेकंदांनी पुन्हा प्रयत्न करा.`;
+      err.innerText = msg;
       err.classList.remove("hidden");
     }
+  };
+
+  if (lockState.locked) {
+    showErr(`⏳ अनेक चुकीच्या प्रयत्नांमुळे लॉगिन तात्पुरते लॉक आहे. कृपया ${lockState.remainingSec} सेकंदांनी पुन्हा प्रयत्न करा.`);
     return;
   }
 
+  if (!supabaseClient || !supabaseClient.auth) {
+    showErr("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    return;
+  }
+
+  const emailInput = document.getElementById("adminAuthEmailInput");
   const pinInput = document.getElementById("adminPinInput");
-  const enteredPin = pinInput ? pinInput.value.trim() : "";
-  const setupEmail = document.getElementById("adminSetupEmailInput")?.value?.trim()?.toLowerCase() || "";
-  const storedHash = getStoredAdminPinHash();
+  const nameInput = document.getElementById("adminBootstrapNameInput");
+  const submitBtn = document.getElementById("adminPinModalBtn");
 
-  // If hash isn't cached locally (e.g. hidden from public REST SELECT on a fresh device), verify via server RPC first
-  if (!storedHash && supabaseClient && enteredPin.length >= 4) {
-    try {
-      const candidateHash = hashPin(enteredPin);
-      const { data: rpcOk, error: rpcErr } = await supabaseClient.rpc("verify_admin_pin_rpc", {
-        provided_pin_hash: candidateHash
-      });
-      if (!rpcErr) {
-        if (rpcOk === true) {
-          clearAuthFailures("admin");
-          localStorage.setItem("utsav_admin_pin_hash", candidateHash);
-          closeAdminPinModal();
-          openConfigModal();
-          return;
-        }
-        const { data: hasExisting } = await supabaseClient.rpc("verify_admin_pin_rpc", {
-          provided_pin_hash: "__probe_nonexistent_hash__"
-        });
-        if (hasExisting === false) {
-          // Also check Supabase Auth Email + Password if admin email was configured
-          const savedAdminEmail = localStorage.getItem("utsav_admin_email");
-          if (savedAdminEmail) {
-            const { data: authRes, error: authErr } = await supabaseClient.auth.signInWithPassword({
-              email: savedAdminEmail,
-              password: enteredPin
-            });
-            if (!authErr && authRes?.user) {
-              clearAuthFailures("admin");
-              localStorage.setItem("utsav_admin_pin_hash", candidateHash);
-              closeAdminPinModal();
-              openConfigModal();
-              return;
-            }
-          }
-          const failState = recordAuthFailure("admin");
-          if (err) {
-            err.innerText = failState.lockedUntil
-              ? "🔒 सलग ५ चुकीचे प्रयत्न! कृपया २ मिनिटांनी पुन्हा प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा."
-              : "चुकीचा पिन / पासवर्ड! कार्यकर्ता हा डेटा बदलू शकत नाही.";
-            err.classList.remove("hidden");
-          }
-          return;
-        }
-      }
-    } catch (rpcEx) {
-      console.warn("Admin RPC check note:", rpcEx);
-    }
+  const email = (emailInput ? emailInput.value : "").trim().toLowerCase();
+  const password = pinInput ? pinInput.value.trim() : "";
+
+  if (!email || !email.includes("@")) {
+    showErr("⚠️ कृपया वैध ऍडमिन Email ID प्रविष्ट करा!");
+    return;
   }
-
-  // First-time PIN setup (When zero default PIN exists anywhere)
-  if (!storedHash) {
-    if (!enteredPin || enteredPin.length < 4) {
-      alert("⚠️ सुरक्षेसाठी पिन/पासवर्ड किमान 4 अक्षरी असावा!");
-      return;
-    }
-    const newHash = hashPin(enteredPin);
-    localStorage.setItem("utsav_admin_pin_hash", newHash);
-    if (setupEmail && setupEmail.includes("@")) {
-      localStorage.setItem("utsav_admin_email", setupEmail);
-    }
-
-    // Sync hash & email to Supabase cloud settings
-    if (supabaseClient) {
-      supabaseClient.from("settings_simple").upsert({
-        key: "admin_pin_hash",
-        value: newHash,
-        updated_at: new Date().toISOString()
-      }, { onConflict: "key" }).then().catch();
-      if (setupEmail && setupEmail.includes("@")) {
-        supabaseClient.from("settings_simple").upsert({
-          key: "admin_email",
-          value: setupEmail,
-          updated_at: new Date().toISOString()
-        }, { onConflict: "key" }).then().catch();
-      }
-    }
-
-    clearAuthFailures("admin");
-    alert("✓ तुमचा नवीन ऍडमिन पिन/पासवर्ड यशस्वीरीत्या सेट झाला!");
-    closeAdminPinModal();
-    openConfigModal();
+  if (!password || password.length < 6) {
+    showErr("⚠️ पासवर्ड किमान ६ अक्षरी असावा!");
     return;
   }
 
-  // Normal Admin Verification
-  if (isCorrectAdminPin(enteredPin)) {
-    clearAuthFailures("admin");
-    closeAdminPinModal();
-    openConfigModal();
-  } else if (supabaseClient) {
-    try {
-      const candidateHash = hashPin(enteredPin);
-      const { data: rpcOk, error: rpcErr } = await supabaseClient.rpc("verify_admin_pin_rpc", {
-        provided_pin_hash: candidateHash
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.dataset.origText = submitBtn.innerText;
+    submitBtn.innerText = "तपासत आहे...";
+  }
+
+  try {
+    if (_adminBootstrapMode) {
+      // First-time Admin Bootstrap (only succeeds on DB when zero admins exist)
+      let authUser = null;
+      let { data: signInData, error: signInErr } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if (!signInErr && signInData?.user) {
+        authUser = signInData.user;
+      } else {
+        const fullName = (nameInput ? nameInput.value.trim() : "") || "मुख्य ऍडमिन";
+        const { data: signUpData, error: signUpErr } = await supabaseClient.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName } }
+        });
+        if (signUpErr) {
+          showErr("⚠️ ऍडमिन खाते तयार करताना त्रुटी: " + signUpErr.message);
+          return;
+        }
+        authUser = signUpData?.user || null;
+        if (!signUpData?.session) {
+          showErr("✉️ तुमच्या ईमेलवर कन्फर्मेशन लिंक पाठवली आहे! ईमेल कन्फर्म करून पुन्हा लॉगिन करा.");
+          return;
+        }
+      }
+
+      if (authUser) {
+        const fullName = (nameInput ? nameInput.value.trim() : "") || "मुख्य ऍडमिन";
+        const { error: bsErr } = await supabaseClient.rpc("bootstrap_first_admin_rpc", {
+          p_full_name: fullName,
+          p_phone: ""
+        });
+        if (bsErr) {
+          showErr("⚠️ ऍडमिन सेटअप त्रुटी: " + bsErr.message);
+          return;
+        }
+      }
+    } else {
+      const { data: authRes, error: authErr } = await supabaseClient.auth.signInWithPassword({
+        email,
+        password
       });
-      if (!rpcErr && rpcOk === true) {
-        clearAuthFailures("admin");
-        localStorage.setItem("utsav_admin_pin_hash", candidateHash);
-        closeAdminPinModal();
-        openConfigModal();
+      if (authErr || !authRes?.user) {
+        const failState = recordAuthFailure("admin");
+        showErr(failState.lockedUntil
+          ? "🔒 सलग ५ चुकीचे प्रयत्न! कृपया २ मिनिटांनी पुन्हा प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा."
+          : "चुकीचा ऍडमिन ईमेल किंवा पासवर्ड!");
         return;
       }
-      const savedAdminEmail = localStorage.getItem("utsav_admin_email");
-      if (savedAdminEmail) {
-        const { data: authRes, error: authErr } = await supabaseClient.auth.signInWithPassword({
-          email: savedAdminEmail,
-          password: enteredPin
-        });
-        if (!authErr && authRes?.user) {
-          clearAuthFailures("admin");
-          localStorage.setItem("utsav_admin_pin_hash", candidateHash);
-          closeAdminPinModal();
-          openConfigModal();
-          return;
-        }
-      }
-    } catch (ex) {}
-    const failState = recordAuthFailure("admin");
-    if (err) {
-      err.innerText = failState.lockedUntil
-        ? "🔒 सलग ५ चुकीचे प्रयत्न! कृपया २ मिनिटांनी पुन्हा प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा."
-        : "चुकीचा पिन / पासवर्ड! कार्यकर्ता हा डेटा बदलू शकत नाही.";
-      err.classList.remove("hidden");
     }
-  } else {
-    const failState = recordAuthFailure("admin");
-    if (err) {
-      err.innerText = failState.lockedUntil
-        ? "🔒 सलग ५ चुकीचे प्रयत्न! कृपया २ मिनिटांनी पुन्हा प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा."
-        : "चुकीचा पिन / पासवर्ड! कार्यकर्ता हा डेटा बदलू शकत नाही.";
-      err.classList.remove("hidden");
+
+    const profile = await refreshAuthSessionProfile();
+    if (!profile || profile.role !== "ADMIN") {
+      recordAuthFailure("admin");
+      showErr("🚨 अनधिकृत प्रवेश! हा ईमेल मुख्य ऍडमिन (ADMIN) म्हणून नोंदणीकृत नाही.");
+      return;
+    }
+
+    clearAuthFailures("admin");
+    localStorage.setItem("utsav_admin_email", email);
+    await loadFromSupabase();
+    closeAdminPinModal();
+    openConfigModal();
+  } catch (ex) {
+    showErr("⚠️ लॉगिन त्रुटी: " + (ex.message || "कृपया पुन्हा प्रयत्न करा."));
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      if (submitBtn.dataset.origText) submitBtn.innerText = submitBtn.dataset.origText;
     }
   }
+}
+
+async function logoutAdmin() {
+  if (supabaseClient && supabaseClient.auth) {
+    try { await supabaseClient.auth.signOut(); } catch (e) {}
+  }
+  currentAuthProfile = null;
+  checkVolunteerAuthUI();
+  closeConfigModal();
+  alert("✓ आपण सुरक्षितपणे लॉगआउट झाला आहात.");
 }
 
 function switchAdminTab(subTab) {
@@ -2849,6 +2780,11 @@ function switchAdminTab(subTab) {
 }
 
 function openConfigModal() {
+  if (!isCurrentUserAdmin()) {
+    promptAdminPin();
+    return;
+  }
+
   // Populate Org Details
   document.getElementById("orgNameInput").value = localStorage.getItem("utsav_org_name") || "शिवाजी राजे संघटना";
   document.getElementById("eventBadgeInput").value = localStorage.getItem("utsav_event_badge") || "19 Feb उत्सव";
@@ -2862,7 +2798,7 @@ function openConfigModal() {
   document.getElementById("supabaseUrlInput").value = localStorage.getItem("utsav_sb_url") || DEFAULT_SUPABASE_URL;
   document.getElementById("supabaseKeyInput").value = localStorage.getItem("utsav_sb_key") || DEFAULT_SUPABASE_KEY;
   if (document.getElementById("adminEmailInput")) {
-    document.getElementById("adminEmailInput").value = localStorage.getItem("utsav_admin_email") || "";
+    document.getElementById("adminEmailInput").value = currentAuthProfile?.email || localStorage.getItem("utsav_admin_email") || "";
   }
   document.getElementById("newAdminPinInput").value = "";
   document.getElementById("confirmAdminPinInput").value = "";
@@ -2895,7 +2831,6 @@ function renderAdminVolunteersTable() {
   }
 
   volunteers.forEach(v => {
-    // Calculate total collection done by this volunteer
     const volunteerTotal = collections
       .filter(c => c.volunteer === v.name && c.status === "RECEIVED")
       .reduce((sum, c) => sum + c.amount, 0);
@@ -2905,11 +2840,19 @@ function renderAdminVolunteersTable() {
       ? `<img src="${escapeHtml(safeAdminPhoto)}" alt="${escapeHtml(v.name)}" class="w-7 h-7 rounded-full object-cover border border-orange-400">`
       : `<div class="w-7 h-7 rounded-full bg-orange-100 text-bhagwa-700 font-bold flex items-center justify-center text-[10px]">${escapeHtml((v.name || "U").charAt(0))}</div>`;
 
-    const cleanPhone = (v.phone || "").replace(/\D/g, "");
-    const waPhone = cleanPhone.startsWith("91") ? cleanPhone : (cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone);
-    const secCode = v.secretCode || "190227";
-    const waShareMsg = encodeURIComponent(`जय जिजाऊ जय शिवराय! 🚩\n${v.name} जी, छत्रपती शिवाजी महाराज जयंती उत्सव २०२७ पावती फाडण्यासाठी तुमचा अधिकृत ६-अंकी लॉगिन कोड आहे:\n\n🔐 सिक्रेट कोड: *${secCode}*\n\nहा कोड कोणालाही शेअर करू नका. धन्यवाद!`);
+    const roleUpper = (v.role || "VOLUNTEER").toUpperCase();
+    const roleBadge = roleUpper === "ADMIN"
+      ? `<span class="text-[10px] font-bold bg-rose-100 text-rose-800 px-2 py-0.5 rounded border border-rose-200">ADMIN</span>`
+      : (roleUpper === "TREASURER"
+        ? `<span class="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded border border-amber-200">TREASURER</span>`
+        : `<span class="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded border border-emerald-200">VOLUNTEER</span>`);
+
+    const authStatusBadge = v.authBound
+      ? `<span class="text-[10px] font-semibold text-emerald-700">✓ Email Auth सक्रिय</span>`
+      : `<span class="text-[10px] font-semibold text-amber-700">⏳ First OTP Login बाकी</span>`;
+
     const safeId = escapeHtml(v.id);
+    const isSelf = currentAuthProfile && currentAuthProfile.id === v.id;
 
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-50 transition";
@@ -2919,31 +2862,21 @@ function renderAdminVolunteersTable() {
         <span>${escapeHtml(v.name)}</span>
       </td>
       <td class="p-2.5 font-mono text-slate-600">
-        <span>${escapeHtml(v.phone)}</span>
-        ${v.email ? `<span class="block text-[10px] text-slate-400 font-sans truncate max-w-[140px]">${escapeHtml(v.email)}</span>` : ""}
+        <span>${escapeHtml(v.phone || "-")}</span>
+        ${v.email ? `<span class="block text-[10px] text-slate-500 font-sans truncate max-w-[160px]">${escapeHtml(v.email)}</span>` : ""}
       </td>
       <td class="p-2.5 text-slate-600">${escapeHtml(v.area || "-")}</td>
       <td class="p-2.5">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <span id="volCodeBadge-${safeId}" class="font-mono font-bold text-xs bg-slate-100 text-slate-800 px-2 py-0.5 rounded border border-slate-300 tracking-wider">
-            ••••••
-          </span>
-          <button type="button" onclick="toggleVolTableCode('${safeId}', '${escapeHtml(secCode)}')" class="p-1 hover:bg-slate-200 rounded text-slate-500" title="कोड दाखवा/लपवा">
-            <i id="volCodeEye-${safeId}" data-lucide="eye" class="w-3.5 h-3.5"></i>
-          </button>
-          <button type="button" onclick="copyVolCode('${escapeHtml(secCode)}')" class="p-1 hover:bg-slate-200 rounded text-slate-500" title="कोड कॉपी करा">
-            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-          </button>
-          <a href="https://wa.me/${escapeHtml(waPhone)}?text=${waShareMsg}" target="_blank" rel="noopener noreferrer" class="p-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded border border-emerald-200 text-[10px] font-bold flex items-center gap-1" title="WhatsApp वर कोड पाठवा">
-            <i data-lucide="send" class="w-3 h-3"></i> पाठवा
-          </a>
+        <div class="flex flex-col gap-0.5 items-start">
+          ${roleBadge}
+          ${authStatusBadge}
         </div>
       </td>
       <td class="p-2.5 font-bold text-emerald-700">₹${volunteerTotal.toLocaleString("en-IN")}</td>
       <td class="p-2.5 text-center">
-        <button onclick="deleteVolunteer('${safeId}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded text-[11px]" title="कार्यकर्ता यादीतून हटवा">
-          हटवा
-        </button>
+        ${isSelf
+          ? `<span class="text-[10px] text-slate-400 font-semibold">सक्रिय खाते</span>`
+          : `<button onclick="deleteVolunteer('${safeId}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded text-[11px]" title="कार्यकर्ता यादीतून हटवा">हटवा</button>`}
       </td>
     `;
     tbody.appendChild(tr);
@@ -2977,24 +2910,23 @@ function previewVolunteerPhoto(e) {
   reader.readAsDataURL(file);
 }
 
-function addNewVolunteer() {
+async function addNewVolunteer() {
+  if (!isCurrentUserAdmin()) {
+    alert("🚨 फक्त मुख्य ऍडमिन नवीन कार्यकर्ता जोडू शकतात!");
+    promptAdminPin();
+    return;
+  }
+
   const name = document.getElementById("newVolName").value.trim();
   const phone = document.getElementById("newVolPhone").value.trim();
   const email = document.getElementById("newVolEmail") ? document.getElementById("newVolEmail").value.trim().toLowerCase() : "";
   const area = document.getElementById("newVolArea").value.trim();
-  let code = document.getElementById("newVolCode") ? document.getElementById("newVolCode").value.trim() : "";
+  const roleEl = document.getElementById("newVolRole");
+  const role = roleEl ? roleEl.value : "VOLUNTEER";
 
-  if (!name || !phone) {
-    alert("⚠️ कृपया कार्यकर्त्याचे नाव आणि फोन नंबर प्रविष्ट करा!");
+  if (!name || !phone || !email || !email.includes("@")) {
+    alert("⚠️ कृपया कार्यकर्त्याचे नाव, फोन नंबर आणि वैध Email ID प्रविष्ट करा (Supabase Auth लॉगिनसाठी Email आवश्यक आहे)!");
     return;
-  }
-  if (email && !email.includes("@")) {
-    alert("⚠️ कृपया वैध ईमेल आयडी टाका!");
-    return;
-  }
-
-  if (!code) {
-    code = Math.floor(100000 + Math.random() * 900000).toString();
   }
 
   const newVol = {
@@ -3003,62 +2935,74 @@ function addNewVolunteer() {
     phone,
     email,
     area,
-    secretCode: code,
+    role,
     photoUrl: tempVolunteerPhotoUrl || ""
   };
 
+  const synced = await syncVolunteerToSupabase(newVol);
+  if (!synced) {
+    alert("⚠️ डेटाबेसमध्ये कार्यकर्ता जतन करताना त्रुटी आली! कृपया तुम्ही ADMIN खात्याने लॉगिन आहात का ते तपासा.");
+    return;
+  }
+
   unmarkVolunteerAsDeleted(newVol.id);
   volunteers.push(newVol);
-  saveVolunteers(newVol);
+  localStorage.setItem("utsav_volunteers", JSON.stringify(volunteers));
+  populateVolunteerDropdown();
+  renderAdminVolunteersTable();
+  renderPublicVolunteers();
 
   document.getElementById("newVolName").value = "";
   document.getElementById("newVolPhone").value = "";
   if (document.getElementById("newVolEmail")) document.getElementById("newVolEmail").value = "";
   document.getElementById("newVolArea").value = "";
-  if (document.getElementById("newVolCode")) document.getElementById("newVolCode").value = "";
   const photoInput = document.getElementById("newVolPhoto");
   if (photoInput) photoInput.value = "";
   const previewBox = document.getElementById("newVolPhotoPreviewBox");
   if (previewBox) previewBox.classList.add("hidden");
   tempVolunteerPhotoUrl = "";
 
-  alert(`✓ नवीन कार्यकर्ता '${name}' यशस्वीरीत्या जोडला गेला!\n🔐 अधिकृत लॉगिन कोड: ${code}${email ? "\n✉️ Email: " + email + " (Forgot Password / OTP साठी सक्रिय)" : ""}`);
+  alert(`✓ नवीन ${role} '${name}' (${email}) यशस्वीरीत्या जोडला गेला!\n\nआता हे कार्यकर्ते 'पासवर्ड विसरलात / First-Time OTP' वापरून त्यांच्या ईमेलवर पासवर्ड सेट करून लॉगिन करू शकतात.`);
 }
 
-function deleteVolunteer(id) {
-  const vol = volunteers.find(v => v.id === id);
-  if (!vol) return;
-
-  const pin = prompt(`🔒 सुरक्षेसाठी ऍडमिन पिन आवश्यक:\n\nकार्यकर्ता '${vol.name}' यादीतून काढण्यासाठी ऍडमिन पिन प्रविष्ट करा :`);
-  if (pin === null) return;
-
-  if (!isCorrectAdminPin(pin.trim())) {
-    alert("🚨 अनधिकृत कृती! चुकीचा ऍडमिन पिन. कार्यकर्ता काढण्याची परवानगी फक्त मुख्य ऍडमिनला आहे.");
+async function deleteVolunteer(id) {
+  if (!isCurrentUserAdmin()) {
+    alert("🚨 फक्त मुख्य ऍडमिन कार्यकर्त्याला काढू शकतात!");
+    promptAdminPin();
     return;
   }
 
+  if (currentAuthProfile && currentAuthProfile.id === id) {
+    alert("⚠️ तुम्ही स्वतःचे सक्रिय ऍडमिन खाते हटवू शकत नाही!");
+    return;
+  }
+
+  const vol = volunteers.find(v => v.id === id);
+  if (!vol) return;
+
   if (confirm(`तुम्हाला '${vol.name}' या कार्यकर्त्याला कमिटी यादीतून कायमचे काढायचे आहे का?`)) {
-    markVolunteerAsDeleted(id);
-    volunteers = volunteers.filter(v => v.id !== id);
-    saveVolunteers();
     if (supabaseClient) {
-      try {
-        supabaseClient.from("volunteers_simple").delete().eq("id", id).then();
-      } catch (e) {
-        console.warn("Supabase delete volunteer note:", e);
+      const { error } = await supabaseClient.from("volunteers_simple").delete().eq("id", id);
+      if (error) {
+        alert("🚨 सर्व्हर त्रुटी: " + error.message);
+        return;
       }
     }
+    markVolunteerAsDeleted(id);
+    volunteers = volunteers.filter(v => v.id !== id);
+    localStorage.setItem("utsav_volunteers", JSON.stringify(volunteers));
+    populateVolunteerDropdown();
+    renderAdminVolunteersTable();
+    renderPublicVolunteers();
     alert(`✓ कार्यकर्ता '${vol.name}' कमिटी यादीतून काढला.`);
   }
 }
 
 // =============================================================================
-// VOLUNTEER AUTHENTICATION & LOGIN GATE (Role-Based Access Control)
+// VOLUNTEER AUTHENTICATION & LOGIN GATE (Supabase Auth JWT Session)
 // =============================================================================
 function getActiveLoggedInVolunteer() {
-  const volId = localStorage.getItem("utsav_active_volunteer_id");
-  if (!volId) return null;
-  return volunteers.find(v => v.id === volId) || null;
+  return currentAuthProfile;
 }
 
 function checkVolunteerAuthUI() {
@@ -3073,7 +3017,7 @@ function checkVolunteerAuthUI() {
     if (loginContainer) loginContainer.classList.add("hidden");
     if (activeContainer) activeContainer.classList.remove("hidden");
     if (nameEl) nameEl.innerText = activeVol.name;
-    if (areaEl) areaEl.innerText = activeVol.area || "मुख्य कमिटी";
+    if (areaEl) areaEl.innerText = `${activeVol.role || "VOLUNTEER"} • ${activeVol.area || "मुख्य कमिटी"}`;
     if (prevVolEl) prevVolEl.innerText = activeVol.name;
     populateVolunteerDropdown();
   } else {
@@ -3089,13 +3033,21 @@ async function handleVolunteerLogin(e) {
   if (e && e.preventDefault) e.preventDefault();
   const errBox = document.getElementById("volLoginError");
   const errText = document.getElementById("volLoginErrorText");
+  const showVolErr = (msg) => {
+    if (errBox && errText) {
+      errText.innerText = msg;
+      errBox.classList.remove("hidden");
+    }
+  };
 
   const lockState = getAuthLockState("volunteer");
   if (lockState.locked) {
-    if (errBox && errText) {
-      errText.innerText = `🔒 अनेक चुकीच्या प्रयत्नांमुळे लॉगिन तात्पुरते लॉक आहे. कृपया ${lockState.remainingSec} सेकंदांनी प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा.`;
-      errBox.classList.remove("hidden");
-    }
+    showVolErr(`🔒 अनेक चुकीच्या प्रयत्नांमुळे लॉगिन तात्पुरते लॉक आहे. कृपया ${lockState.remainingSec} सेकंदांनी प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा.`);
+    return;
+  }
+
+  if (!supabaseClient || !supabaseClient.auth) {
+    showVolErr("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
     return;
   }
 
@@ -3103,14 +3055,11 @@ async function handleVolunteerLogin(e) {
   const codeInput = document.getElementById("volLoginCode");
   const submitBtn = document.getElementById("volLoginSubmitBtn");
 
-  const rawIdentifier = identifierInput ? identifierInput.value.trim() : "";
-  const rawSecret = codeInput ? codeInput.value.trim() : "";
+  const email = (identifierInput ? identifierInput.value : "").trim().toLowerCase();
+  const password = codeInput ? codeInput.value.trim() : "";
 
-  if (!rawIdentifier || !rawSecret) {
-    if (errBox && errText) {
-      errText.innerText = "कृपया नोंदणीकृत Email ID किंवा मोबाईल नंबर आणि पासवर्ड/सिक्रेट कोड दोन्ही प्रविष्ट करा!";
-      errBox.classList.remove("hidden");
-    }
+  if (!email || !email.includes("@") || !password) {
+    showVolErr("कृपया तुमचा नोंदणीकृत Email ID आणि पासवर्ड दोन्ही प्रविष्ट करा!");
     return;
   }
 
@@ -3120,211 +3069,70 @@ async function handleVolunteerLogin(e) {
     submitBtn.innerText = "पडताळणी सुरू आहे...";
   }
 
-  let matchedVol = null;
-  const isEmailLogin = rawIdentifier.includes("@");
-  const cleanEmail = rawIdentifier.toLowerCase();
-  const phoneDigits = rawIdentifier.replace(/\D/g, "");
-  const codeUpper = rawSecret.toUpperCase();
-
   try {
-    if (isEmailLogin) {
-      // 1A. Prefer official Supabase Auth Email + Password login
-      if (supabaseClient) {
-        try {
-          const { data: authData, error: authErr } = await supabaseClient.auth.signInWithPassword({
-            email: cleanEmail,
-            password: rawSecret
-          });
-          if (!authErr && authData?.user) {
-            matchedVol = volunteers.find(v => (v.email || "").toLowerCase() === cleanEmail);
-            if (!matchedVol) {
-              matchedVol = {
-                id: "vol-auth-" + authData.user.id.slice(0, 8),
-                name: authData.user.user_metadata?.full_name || cleanEmail.split("@")[0],
-                phone: "",
-                email: cleanEmail,
-                area: "अधिकृत कार्यकर्ता"
-              };
-            }
-          }
-        } catch (authEx) {
-          console.warn("Supabase Email auth note:", authEx);
-        }
-      }
+    const { data: authData, error: authErr } = await supabaseClient.auth.signInWithPassword({
+      email,
+      password
+    });
 
-      // 1B. Fallback: Email matched in registered volunteer directory + server RPC / local secret code
-      if (!matchedVol) {
-        const emailVol = volunteers.find(v => (v.email || "").toLowerCase() === cleanEmail);
-        if (emailVol) {
-          if (supabaseClient && emailVol.phone) {
-            try {
-              const { data: rpcRows, error: rpcErr } = await supabaseClient.rpc("verify_volunteer_login_rpc", {
-                p_phone: emailVol.phone.replace(/\D/g, ""),
-                p_code: rawSecret
-              });
-              if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
-                matchedVol = emailVol;
-              }
-            } catch (e2) {}
-          }
-          if (!matchedVol && (emailVol.secretCode || "").toUpperCase() === codeUpper) {
-            matchedVol = emailVol;
-          }
-        }
-      }
-    } else if (phoneDigits.length >= 10) {
-      // 2A. Server-Side RPC Verification by Phone + Code
-      if (supabaseClient) {
-        try {
-          const { data: rpcRows, error: rpcErr } = await supabaseClient.rpc("verify_volunteer_login_rpc", {
-            p_phone: phoneDigits,
-            p_code: rawSecret
-          });
-          if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
-            const r = rpcRows[0];
-            matchedVol = volunteers.find(v => v.id === r.id) || {
-              id: r.id,
-              name: r.full_name,
-              phone: r.phone,
-              area: r.area || ""
-            };
-          }
-        } catch (rpcEx) {
-          console.warn("Volunteer login RPC fallback:", rpcEx);
-        }
-      }
-
-      // 2B. Local volunteer directory fallback
-      if (!matchedVol) {
-        matchedVol = volunteers.find(v => {
-          const vPhoneClean = (v.phone || "").replace(/\D/g, "");
-          const phoneMatch = vPhoneClean === phoneDigits || vPhoneClean.endsWith(phoneDigits) || phoneDigits.endsWith(vPhoneClean);
-          const vCode = (v.secretCode || "190227").toUpperCase();
-          return phoneMatch && vCode === codeUpper;
-        });
-      }
+    if (authErr || !authData?.user) {
+      const failState = recordAuthFailure("volunteer");
+      showVolErr(failState.lockedUntil
+        ? "🔒 सलग ५ चुकीचे प्रयत्न! लॉगिन २ मिनिटांसाठी लॉक केले आहे. 'पासवर्ड विसरलात?' वापरून Email OTP ने रीसेट करा."
+        : "ईमेल किंवा पासवर्ड चुकीचा आहे! (पहिल्यांदाच लॉगिन करत असल्यास 'Email OTP ने पासवर्ड सेट करा' वापरा)");
+      return;
     }
+
+    const profile = await refreshAuthSessionProfile();
+    if (!profile) {
+      await supabaseClient.auth.signOut();
+      showVolErr("🚨 हा ईमेल सक्रिय कमिटी यादीत नोंदणीकृत नाही किंवा खाते निष्क्रिय आहे. ऍडमिनशी संपर्क साधा.");
+      return;
+    }
+
+    clearAuthFailures("volunteer");
+    if (errBox) errBox.classList.add("hidden");
+    if (identifierInput) identifierInput.value = "";
+    if (codeInput) codeInput.value = "";
+
+    await loadFromSupabase();
+    alert(`🚩 स्वागत आहे, ${profile.name} (${profile.role})!\nआपण अधिकृत पावती फाडण्यासाठी यशस्वीरीत्या लॉगिन झाला आहात.`);
+  } catch (ex) {
+    showVolErr("⚠️ लॉगिन त्रुटी: " + (ex.message || ""));
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
       if (submitBtn.dataset.origHtml) submitBtn.innerHTML = submitBtn.dataset.origHtml;
     }
   }
-
-  if (!matchedVol) {
-    const failState = recordAuthFailure("volunteer");
-    if (errBox && errText) {
-      errText.innerText = failState.lockedUntil
-        ? "🔒 सलग ५ चुकीचे प्रयत्न! लॉगिन २ मिनिटांसाठी लॉक केले आहे. 'पासवर्ड विसरलात?' वापरून Email OTP ने रीसेट करा."
-        : "ईमेल/मोबाईल किंवा पासवर्ड/सिक्रेट कोड जुळत नाही!";
-      errBox.classList.remove("hidden");
-    }
-    return;
-  }
-
-  clearAuthFailures("volunteer");
-  if (errBox) errBox.classList.add("hidden");
-  localStorage.setItem("utsav_active_volunteer_id", matchedVol.id);
-  if (identifierInput) identifierInput.value = "";
-  if (codeInput) codeInput.value = "";
-
-  checkVolunteerAuthUI();
-  alert(`🚩 स्वागत आहे, ${matchedVol.name}!\nआपण अधिकृत पावती फाडण्यासाठी यशस्वीरीत्या लॉगिन झाला आहात.`);
 }
 
-function logoutVolunteer() {
+async function logoutVolunteer() {
   const activeVol = getActiveLoggedInVolunteer();
   const name = activeVol ? activeVol.name : "कार्यकर्ता";
   if (confirm(`${name}, आपण खरोखर लॉगआउट करू इच्छिता का?`)) {
-    localStorage.removeItem("utsav_active_volunteer_id");
+    if (supabaseClient && supabaseClient.auth) {
+      try { await supabaseClient.auth.signOut(); } catch (e) {}
+    }
+    currentAuthProfile = null;
     checkVolunteerAuthUI();
-  }
-}
-
-function generateRandomVolCode() {
-  const codeInput = document.getElementById("newVolCode");
-  if (codeInput) {
-    codeInput.value = Math.floor(100000 + Math.random() * 900000).toString();
+    await loadFromSupabase();
   }
 }
 
 function toggleVolLoginPasswordVisibility() {
   const input = document.getElementById("volLoginCode");
   if (!input) return;
-  if (input.type === "password") {
-    input.type = "text";
-  } else {
-    input.type = "password";
-  }
+  input.type = input.type === "password" ? "text" : "password";
 }
 
-function toggleVolTableCode(id, code) {
-  const badge = document.getElementById(`volCodeBadge-${id}`);
-  if (!badge) return;
-  if (badge.innerText.includes("••")) {
-    badge.innerText = code;
-  } else {
-    badge.innerText = "••••••";
-  }
-}
-
-function copyVolCode(code) {
-  if (navigator && navigator.clipboard) {
-    navigator.clipboard.writeText(code).then(() => {
-      alert(`🔐 सिक्रेट कोड '${code}' क्लिपबोर्डवर कॉपी झाला!`);
-    }).catch(() => {
-      prompt("हा कोड कॉपी करा:", code);
-    });
-  } else {
-    prompt("हा कोड कॉपी करा:", code);
-  }
-}
-
-async function syncVolunteerCodesToCloud() {
-  if (!supabaseClient) return;
-  try {
-    const map = {};
-    volunteers.forEach(v => {
-      if (v.id && v.secretCode) map[v.id] = v.secretCode;
-    });
-    await supabaseClient.from("settings_simple").upsert({
-      key: "volunteer_secret_codes",
-      value: JSON.stringify(map),
-      updated_at: new Date().toISOString()
-    }, { onConflict: "key" });
-  } catch (e) {
-    console.warn("Cloud volunteer codes sync note:", e);
-  }
-}
-
-function regenerateAllVolunteerCodes() {
-  if (!confirm("⚠️ आपण सर्व कार्यकर्त्यांसाठी नवीन व स्वतंत्र (Unique) सिक्रेट कोड तयार करू इच्छिता का?\n\nप्रत्येक कार्यकर्त्याला त्यांचा नवीन ६-अंकी कोड स्वतंत्रपणे दिला जाईल.")) {
+async function saveAdminSettings() {
+  if (!isCurrentUserAdmin()) {
+    alert("🚨 फक्त मुख्य ऍडमिन सेटिंग्ज बदलू शकतात!");
+    promptAdminPin();
     return;
   }
-  const usedCodes = new Set();
-  const secretCodesMap = {};
-  volunteers.forEach((v) => {
-    let code = "";
-    if (v.id === "vol-sachin") {
-      code = "190227";
-    } else {
-      do {
-        code = Math.floor(100000 + Math.random() * 900000).toString();
-      } while (usedCodes.has(code) || code === "190227");
-    }
-    usedCodes.add(code);
-    v.secretCode = code;
-    secretCodesMap[v.id] = code;
-  });
 
-  localStorage.setItem("utsav_vol_secret_codes", JSON.stringify(secretCodesMap));
-  saveVolunteers();
-  syncVolunteerCodesToCloud();
-  renderAdminVolunteersTable();
-  alert("✓ सर्व कार्यकर्त्यांना स्वतंत्र व युनिक ६-अंकी सिक्रेट कोड यशस्वीरीत्या वाटप करण्यात आले आहेत!\nनवीन कोड खालील यादीतून पाहू शकता किंवा व्हॉट्सॲपवर पाठवू शकता.");
-}
-
-function saveAdminSettings() {
   const orgName = document.getElementById("orgNameInput").value.trim();
   const eventBadge = document.getElementById("eventBadgeInput").value.trim();
   const eventSubtitle = document.getElementById("eventSubtitleInput").value.trim();
@@ -3342,45 +3150,32 @@ function saveAdminSettings() {
     alert("⚠️ कृपया वैध ऍडमिन ईमेल आयडी टाका!");
     return;
   }
-  if (adminEmail) localStorage.setItem("utsav_admin_email", adminEmail);
 
-  // Save Org Branding
+  // Handle Admin Supabase Auth Password update if requested
+  if (newPin) {
+    if (newPin !== confirmPin) {
+      alert("⚠️ नवीन पासवर्ड आणि कन्फर्म पासवर्ड जुळत नाहीत!");
+      return;
+    }
+    if (newPin.length < 6) {
+      alert("⚠️ सुरक्षेसाठी पासवर्ड किमान ६ अक्षरी असावा!");
+      return;
+    }
+    if (supabaseClient && supabaseClient.auth) {
+      const { error: pwdErr } = await supabaseClient.auth.updateUser({ password: newPin });
+      if (pwdErr) {
+        alert("⚠️ पासवर्ड अपडेट त्रुटी: " + pwdErr.message);
+        return;
+      }
+    }
+  }
+
+  if (adminEmail) localStorage.setItem("utsav_admin_email", adminEmail);
   if (orgName) localStorage.setItem("utsav_org_name", orgName);
   if (eventBadge) localStorage.setItem("utsav_event_badge", eventBadge);
   if (eventSubtitle) localStorage.setItem("utsav_event_subtitle", eventSubtitle);
   if (liveUrl) localStorage.setItem("utsav_live_url", liveUrl);
-
-  // Save Target Budget
-  if (!isNaN(targetBudget) && targetBudget > 0) {
-    localStorage.setItem("utsav_target_budget", targetBudget);
-  }
-
-  // Handle PIN change if requested
-  if (newPin) {
-    if (newPin !== confirmPin) {
-      alert("⚠️ नवीन पिन आणि कन्फर्म पिन जुळत नाहीत!");
-      return;
-    }
-    if (newPin.length < 4) {
-      alert("⚠️ पिन किमान 4 अंकी असावा!");
-      return;
-    }
-    const hashed = hashPin(newPin);
-    localStorage.setItem("utsav_admin_pin_hash", hashed);
-    localStorage.removeItem("utsav_admin_pin");
-
-    // Sync admin PIN hash to Supabase settings so all devices share the same secure hash
-    if (supabaseClient) {
-      supabaseClient.from("settings_simple").upsert({
-        key: "admin_pin_hash",
-        value: hashed,
-        updated_at: new Date().toISOString()
-      }, { onConflict: "key" }).then(({ error }) => {
-        if (error) console.warn("Supabase PIN sync note (table may be pending):", error.message);
-      }).catch(err => console.warn("Supabase PIN sync error:", err));
-    }
-  }
-
+  if (!isNaN(targetBudget) && targetBudget > 0) localStorage.setItem("utsav_target_budget", targetBudget);
   if (upiId) localStorage.setItem("utsav_upi_id", upiId);
   if (upiName) localStorage.setItem("utsav_upi_name", upiName);
   if (url && key) {
@@ -3388,7 +3183,7 @@ function saveAdminSettings() {
     localStorage.setItem("utsav_sb_key", key);
   }
 
-  // SYNC ALL CONFIG TO SUPABASE CLOUD (so all mobile phones & devices see the real UPI ID and org details!)
+  // Sync display settings to Supabase (RLS enforces is_admin())
   if (supabaseClient) {
     const cloudSettings = [
       { key: "upi_id", value: upiId },
@@ -3401,18 +3196,19 @@ function saveAdminSettings() {
       { key: "admin_email", value: adminEmail }
     ].filter(item => Boolean(item.value));
 
-    cloudSettings.forEach(item => {
-      supabaseClient.from("settings_simple").upsert({
+    for (const item of cloudSettings) {
+      const { error } = await supabaseClient.from("settings_simple").upsert({
         key: item.key,
         value: item.value,
         updated_at: new Date().toISOString()
-      }, { onConflict: "key" }).then(({ error }) => {
-        if (error) console.warn("Supabase setting sync:", item.key, error.message);
-      }).catch(err => console.warn("Supabase setting err:", err));
-    });
+      }, { onConflict: "key" });
+      if (error) {
+        alert("⚠️ सेटिंग्ज सेव्ह त्रुटी (" + item.key + "): " + error.message);
+        return;
+      }
+    }
   }
 
-  // Refresh active QR if in UPI mode
   const currentMode = document.getElementById("paymentMode")?.value;
   if (currentMode === "UPI") {
     const amount = document.getElementById("donationAmount")?.value || "500";
@@ -3425,39 +3221,8 @@ function saveAdminSettings() {
   closeConfigModal();
 }
 
-// Automatically sync existing local configuration from laptop to Supabase on connect
-function syncLocalConfigToSupabase() {
-  if (!supabaseClient) return;
-  const localUpi = localStorage.getItem("utsav_upi_id");
-  const localUpiName = localStorage.getItem("utsav_upi_name");
-  const localOrg = localStorage.getItem("utsav_org_name");
-  const localBadge = localStorage.getItem("utsav_event_badge");
-  const localSubtitle = localStorage.getItem("utsav_event_subtitle");
-  const localBudget = localStorage.getItem("utsav_target_budget");
-  const localPinHash = localStorage.getItem("utsav_admin_pin_hash");
-  const localAdminEmail = localStorage.getItem("utsav_admin_email");
-
-  const toPush = [];
-  if (localUpi && localUpi !== "shivajiraje@upi") toPush.push({ key: "upi_id", value: localUpi });
-  if (localUpiName) toPush.push({ key: "upi_name", value: localUpiName });
-  if (localOrg) toPush.push({ key: "org_name", value: localOrg });
-  if (localBadge) toPush.push({ key: "event_badge", value: localBadge });
-  if (localSubtitle) toPush.push({ key: "event_subtitle", value: localSubtitle });
-  if (localBudget) toPush.push({ key: "target_budget", value: localBudget });
-  if (localPinHash) toPush.push({ key: "admin_pin_hash", value: localPinHash });
-  if (localAdminEmail) toPush.push({ key: "admin_email", value: localAdminEmail });
-
-  toPush.forEach(item => {
-    supabaseClient.from("settings_simple").upsert({
-      key: item.key,
-      value: item.value,
-      updated_at: new Date().toISOString()
-    }, { onConflict: "key" }).then().catch();
-  });
-}
-
 // -----------------------------------------------------------------------------
-// 8. AUDIT LOG & RECEIPT CANCELLATION (Replaces Hard Deletes)
+// 8. AUDIT LOG & RECEIPT CANCELLATION (Server-Enforced via RPC)
 // -----------------------------------------------------------------------------
 function getAuditLogs() {
   try {
@@ -3468,14 +3233,15 @@ function getAuditLogs() {
   }
 }
 
-function logAuditEvent(action, entityType, entityId, details, performedBy = "ऍडमिन") {
+function logAuditEvent(action, entityType, entityId, details, performedBy = "सदस्य") {
+  const actor = currentAuthProfile ? `${currentAuthProfile.name} (${currentAuthProfile.role})` : performedBy;
   const log = {
     id: "log-" + Date.now(),
     action,
     entityType,
     entityId: String(entityId),
     details,
-    performedBy,
+    performedBy: actor,
     timestamp: new Date().toISOString()
   };
 
@@ -3483,13 +3249,13 @@ function logAuditEvent(action, entityType, entityId, details, performedBy = "ऍ
   logs.unshift(log);
   localStorage.setItem("utsav_audit_logs", JSON.stringify(logs.slice(0, 100)));
 
-  if (supabaseClient) {
+  if (supabaseClient && currentAuthProfile) {
     supabaseClient.from("audit_logs").insert([{
       action,
       entity_type: entityType,
       entity_id: String(entityId),
       details,
-      performed_by: performedBy
+      performed_by: actor
     }]).then(({ error }) => {
       if (error) console.warn("Audit log note:", error.message);
     }).catch(err => console.warn("Audit log catch:", err));
@@ -3500,50 +3266,44 @@ async function cancelCollectionWithReason(id) {
   const item = collections.find(c => c.id === id);
   if (!item) return;
 
-  const pin = prompt(`🔒 सुरक्षेसाठी ऍडमिन पिन आवश्यक:\n\nपावती क्र: ${item.receiptNo}\nदेणगीदार: ${item.donorName} (₹${item.amount})\n\nपावती डिलीट / रद्द करण्यासाठी ऍडमिन पिन प्रविष्ट करा:`);
-  if (pin === null) return;
-
-  if (!isCorrectAdminPin(pin.trim())) {
-    alert("🚨 अनधिकृत कृती! चुकीचा पिन. पावती डिलीट करण्याचा अधिकार फक्त मुख्य ऍडमिनला आहे.");
+  if (!isCurrentUserAdminOrTreasurer()) {
+    alert("🚨 अनधिकृत कृती! पावती रद्द करण्याचा अधिकार फक्त मुख्य ऍडमिन किंवा खजिनदाराला आहे.");
+    promptAdminPin();
     return;
   }
 
-  const reason = prompt(`पावती क्र. ${item.receiptNo} डिलीट करण्याचे कारण प्रविष्ट करा:\n(उदा. चुकीची रक्कम, डोनरची विनंती, दुबार नोंद)`, "तांत्रिक चूक / दुबार नोंद");
+  if (!supabaseClient) {
+    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    return;
+  }
+
+  const reason = prompt(`पावती क्र. ${item.receiptNo} रद्द करण्याचे कारण प्रविष्ट करा:\n(उदा. चुकीची रक्कम, डोनरची विनंती, दुबार नोंद)`, "तांत्रिक चूक / दुबार नोंद");
   if (!reason) {
-    alert("⚠️ कारण प्रविष्ट न केल्यामुळे पावती डिलीट केली नाही.");
+    alert("⚠️ कारण प्रविष्ट न केल्यामुळे पावती रद्द केली नाही.");
     return;
   }
 
-  if (confirm(`⚠️ खात्री करा: पावती क्र. ${item.receiptNo} (${item.donorName} - ₹${item.amount}) कायमची डिलीट करायची आहे का?\n\nही नोंद कलेक्शन यादीतून पूर्णपणे काढून टाकली जाईल आणि रक्कम एकूण संकलनातून वजा होईल.`)) {
-    // 1. Permanently register in deleted receipts registry so it never resurrects
-    markReceiptAsDeleted(item.receiptNo);
-    markReceiptAsDeleted(id);
+  if (confirm(`⚠️ खात्री करा: पावती क्र. ${item.receiptNo} (${item.donorName} - ₹${item.amount}) कायमची रद्द करायची आहे का?\n\nही नोंद कलेक्शन यादीतून काढली जाईल व ऑडिट लॉगमध्ये जतन होईल.`)) {
+    const { error } = await supabaseClient.rpc("admin_cancel_collection_rpc", {
+      p_id: id,
+      p_reason: reason.trim()
+    });
 
-    // 2. Audit log
-    item.status = "CANCELLED";
-    logAuditEvent("RECEIPT_CANCEL", "COLLECTION", item.id, { receiptNo: item.receiptNo, amount: item.amount, reason }, "ऍडमिन/खजिनदार");
-
-    // 3. Remove completely from collections memory
-    collections = collections.filter(c => c.id !== id);
-
-    // 4. Save to localStorage immediately
-    saveCollections();
-
-    // 5. Delete permanently from Supabase Cloud
-    if (supabaseClient) {
-      try {
-        supabaseClient.from("collections_simple").delete().eq("id", id).then();
-      } catch (err) {
-        console.warn("Supabase collection delete error:", err);
-      }
+    if (error) {
+      alert("🚨 सर्व्हर त्रुटी: " + error.message);
+      return;
     }
 
-    // 6. Update UI immediately (Adjusts next receipt counter automatically while preserving issued donor numbers)
+    markReceiptAsDeleted(item.receiptNo);
+    markReceiptAsDeleted(id);
+    collections = collections.filter(c => c.id !== id);
+    localStorage.setItem("utsav_collections", JSON.stringify(collections));
+
     updateLiveStats();
     renderCollectionsTable();
     await updateNextReceiptNumber();
 
-    alert(`✓ पावती क्र. ${item.receiptNo} (${item.donorName}) यशस्वीरीत्या कायमची डिलीट करण्यात आली.`);
+    alert(`✓ पावती क्र. ${item.receiptNo} (${item.donorName}) यशस्वीरीत्या रद्द करण्यात आली.`);
   }
 }
 
@@ -3555,47 +3315,53 @@ async function deleteExpense(id) {
   const item = expenses.find(e => e.id === id);
   if (!item) return;
 
-  // STRICT ADMIN / AUTHORIZED VOLUNTEER AUTHENTICATION
-  const pin = prompt(`🔒 सुरक्षेसाठी ऍडमिन पिन आवश्यक:\n\nखर्च नोंद: ${item.vendor} (₹${item.amount})\n\nखर्च पावती डिलीट करण्याचा अधिकार फक्त मुख्य ऍडमिनला आहे.\nकृपया ऍडमिन पिन प्रविष्ट करा :`);
+  if (!isCurrentUserAdmin()) {
+    alert("🚨 अनधिकृत कृती (Access Denied)!\n\nफक्त मुख्य ऍडमिन (ADMIN) खर्च नोंद डिलीट करू शकतात.");
+    promptAdminPin();
+    return;
+  }
 
-  if (pin === null) return;
-
-  if (!isCorrectAdminPin(pin.trim())) {
-    alert("🚨 अनधिकृत कृती (Access Denied)!\n\nचुकीचा ऍडमिन पिन! सामान्य कार्यकर्त्यांना खर्च नोंद डिलीट करण्याची परवानगी नाही.\nफक्त मुख्य ऍडमिन हा खर्च डिलीट करू शकतात.");
+  if (!supabaseClient) {
+    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
     return;
   }
 
   if (confirm(`⚠️ सावधान: खर्च नोंद (${item.vendor} - ₹${item.amount}) कायमस्वरूपी डिलीट करायची आहे का?`)) {
-    // 1. Permanently register in deleted expenses registry
-    markExpenseAsDeleted(id);
-
-    // 2. Remove immediately from active expenses
-    expenses = expenses.filter(e => e.id !== id);
-
-    // 3. Save to localStorage & update UI immediately
-    saveExpenses();
-
-    // 4. Sync deletion to Supabase cloud
-    if (supabaseClient) {
-      try {
-        await supabaseClient.from("expenses_simple").delete().eq("id", id);
-      } catch (err) {
-        console.warn("Supabase expense delete error:", err);
-      }
+    const { error } = await supabaseClient.from("expenses_simple").delete().eq("id", id);
+    if (error) {
+      alert("🚨 सर्व्हर त्रुटी: " + error.message);
+      return;
     }
+
+    markExpenseAsDeleted(id);
+    expenses = expenses.filter(e => e.id !== id);
+    localStorage.setItem("utsav_expenses", JSON.stringify(expenses));
+    updateLiveStats();
+    renderExpensesTable();
 
     alert(`✓ खर्च नोंद यशस्वीरीत्या डिलीट केली गेली.`);
   }
 }
 
 async function confirmResetAllData() {
-  const pin = prompt("डेटा पूर्णपणे रिसेट करण्यासाठी ऍडमिन पिन टाका :");
-  if (!isCorrectAdminPin(pin)) {
-    alert("⚠️ चुकीचा ऍडमिन पिन! डेटा रिसेट रद्द केला.");
+  if (!isCurrentUserAdmin()) {
+    alert("🚨 फक्त मुख्य ऍडमिन (ADMIN) डेटा रिसेट करू शकतात!");
+    promptAdminPin();
+    return;
+  }
+
+  if (!supabaseClient) {
+    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
     return;
   }
 
   if (confirm("⚠️ सावधान: सर्व जमा पावत्या आणि खर्चे डिलीट होऊन ₹0 ने नवीन सुरुवात होईल. तुम्ही खात्री करता का?")) {
+    const { error: rpcErr } = await supabaseClient.rpc("admin_reset_all_data_auth");
+    if (rpcErr) {
+      alert("🚨 सर्व्हर डेटा रिसेट त्रुटी: " + rpcErr.message);
+      return;
+    }
+
     const allRecNos = collections.map(c => c.receiptNo).filter(Boolean);
     const allColIds = collections.map(c => c.id).filter(Boolean);
     const allExpIds = expenses.map(e => e.id).filter(Boolean);
@@ -3607,21 +3373,9 @@ async function confirmResetAllData() {
     expenses = [];
     localStorage.removeItem("utsav_collections");
     localStorage.removeItem("utsav_expenses");
-    if (supabaseClient) {
-      try {
-        // 1. Try secure Server-Side RPC with PIN check
-        const { error: rpcErr } = await supabaseClient.rpc("admin_reset_all_data", { provided_pin: pin });
-        if (rpcErr) {
-          // Fallback to direct delete if RPC not deployed yet
-          await supabaseClient.from("collections_simple").delete().neq("id", "keep_empty");
-          await supabaseClient.from("expenses_simple").delete().neq("id", "keep_empty");
-        }
-      } catch (e) {
-        console.warn("Cloud reset warning:", e);
-      }
-    }
-    saveCollections();
-    saveExpenses();
+    updateLiveStats();
+    renderCollectionsTable();
+    renderExpensesTable();
     updateNextReceiptNumber();
     closeConfigModal();
     alert("✓ सर्व डेटा यशस्वीरीत्या साफ झाला! शिल्लक: ₹0. नवीन पावत्या SJ-2027-0001 ने सुरू होतील.");
@@ -3680,9 +3434,9 @@ async function saveSupabaseConfig() {
   }
 }
 
-// Sync a single collection to Supabase
+// Sync a single collection to Supabase (uses INSERT so VOLUNTEER role RLS applies cleanly)
 async function syncCollectionToSupabase(col) {
-  if (!supabaseClient || !col) return false;
+  if (!supabaseClient || !col || !getActiveLoggedInVolunteer()) return false;
   try {
     const payload = {
       id: col.id,
@@ -3699,15 +3453,10 @@ async function syncCollectionToSupabase(col) {
       utr_number: col.utr || col.transactionRef || null,
       collected_date: col.date,
       is_public_opt_in: col.isPublicOptIn || false,
-      cancelled_reason: col.cancelledReason || null,
-      cancelled_by: col.cancelledBy || null,
-      cancelled_at: col.cancelledAt || null,
-      verified_by: col.verifiedBy || null,
-      verified_at: col.verifiedAt || null,
       created_at: col.createdAt || new Date().toISOString()
     };
 
-    let { error } = await supabaseClient.from("collections_simple").upsert(payload, { onConflict: "id" });
+    let { error } = await supabaseClient.from("collections_simple").insert([payload]);
     if (error && (error.code === "23505" || String(error.message).includes("receipt_no"))) {
       console.warn("⚠️ Receipt collision detected on cloud for:", col.receiptNo, "Re-sequencing to protect donor data...");
       try {
@@ -3715,7 +3464,7 @@ async function syncCollectionToSupabase(col) {
         if (!rpcErr && newSeq) {
           col.receiptNo = newSeq;
           payload.receipt_no = newSeq;
-          const retry = await supabaseClient.from("collections_simple").upsert(payload, { onConflict: "id" });
+          const retry = await supabaseClient.from("collections_simple").insert([payload]);
           error = retry.error;
         }
       } catch (errSeq) {
@@ -3783,11 +3532,11 @@ function subscribeToSupabaseChanges() {
   }
 }
 
-// Sync a single expense to Supabase
+// Sync a single expense to Supabase (uses INSERT so VOLUNTEER role RLS applies cleanly)
 async function syncExpenseToSupabase(exp) {
-  if (!supabaseClient) return false;
+  if (!supabaseClient || !exp || !getActiveLoggedInVolunteer()) return false;
   try {
-    const { error } = await supabaseClient.from("expenses_simple").upsert({
+    const { error } = await supabaseClient.from("expenses_simple").insert([{
       id: exp.id,
       category: exp.category,
       vendor_name: exp.vendor,
@@ -3796,7 +3545,7 @@ async function syncExpenseToSupabase(exp) {
       description: exp.desc || "",
       bill_image_url: exp.billUrl || null,
       created_at: exp.createdAt || new Date().toISOString()
-    }, { onConflict: "id" });
+    }]);
 
     if (error) {
       console.warn("Supabase sync error (expense):", error.message);
@@ -3945,86 +3694,64 @@ async function loadFromSupabase() {
       console.warn("⚠️ Supabase expenses fetch warning (local data preserved):", expErr.message);
     }
 
-    // Load Volunteers from Supabase (for multi-device sync)
+    // Load Volunteers from Supabase (committee view when authenticated, safe public RPC otherwise)
     try {
       const deletedVols = getDeletedVolunteers();
-      const { data: volData, error: volErr } = await supabaseClient
-        .from("volunteers_simple")
-        .select("*")
-        .order("created_at", { ascending: true });
+      let volData = null;
+      let volErr = null;
 
-      if (!volErr && volData && volData.length > 0) {
-        let secretCodesMap = {};
-        try {
-          secretCodesMap = JSON.parse(localStorage.getItem("utsav_vol_secret_codes") || "{}");
-        } catch (e) {
-          secretCodesMap = {};
-        }
+      if (currentAuthProfile) {
+        const res = await supabaseClient
+          .from("volunteers_simple")
+          .select("id, full_name, phone, email, area, photo_url, role, auth_user_id, is_active, created_at")
+          .order("created_at", { ascending: true });
+        volData = res.data;
+        volErr = res.error;
+      } else {
+        const res = await supabaseClient.rpc("get_public_volunteers_rpc");
+        volData = res.data;
+        volErr = res.error;
+      }
 
-        const usedCodes = new Set();
+      if (!volErr && Array.isArray(volData)) {
         const cloudVols = volData
           .filter(v =>
+            v &&
+            v.id &&
             v.id !== "vol-1" &&
             v.id !== "vol-2" &&
             v.id !== "vol-3" &&
-            !v.full_name.includes("रोहित पाटील") &&
-            !v.full_name.includes("अनिकेत शिंदे") &&
-            !v.full_name.includes("स्वप्नील गायकवाड") &&
             !deletedVols.includes(v.id)
           )
-          .map(v => {
-            const existingLocal = volunteers.find(lv => lv.id === v.id);
-            let code = (existingLocal && existingLocal.secretCode) || secretCodesMap[v.id] || v.secret_code;
-            if (!code || usedCodes.has(code.toUpperCase())) {
-              if (v.id === "vol-sachin" && !usedCodes.has("190227")) {
-                code = "190227";
-              } else {
-                do {
-                  code = Math.floor(100000 + Math.random() * 900000).toString();
-                } while (usedCodes.has(code));
-              }
-            }
-            secretCodesMap[v.id] = code;
-            usedCodes.add(code.toUpperCase());
+          .map(v => ({
+            id: v.id,
+            name: v.full_name,
+            phone: v.phone || "",
+            email: v.email || "",
+            area: v.area || "",
+            role: (v.role || "VOLUNTEER").toUpperCase(),
+            photoUrl: v.photo_url || "",
+            authBound: Boolean(v.auth_user_id)
+          }));
 
-            return {
-              id: v.id,
-              name: v.full_name,
-              phone: v.phone || "",
-              email: v.email || (existingLocal && existingLocal.email) || "",
-              area: v.area || "",
-              photoUrl: v.photo_url || "",
-              secretCode: code
-            };
-          });
-
-        if (cloudVols.length > 0) {
-          volunteers = cloudVols;
-          localStorage.setItem("utsav_vol_secret_codes", JSON.stringify(secretCodesMap));
-          localStorage.setItem("utsav_volunteers", JSON.stringify(volunteers));
-          populateVolunteerDropdown();
-          renderAdminVolunteersTable();
-        }
+        volunteers = cloudVols;
+        localStorage.setItem("utsav_volunteers", JSON.stringify(volunteers));
+        populateVolunteerDropdown();
+        renderAdminVolunteersTable();
       }
     } catch (ve) {
       console.warn("Supabase volunteer fetch note:", ve);
     }
 
-    // 4. Cloud Settings Sync (Admin PIN & Global Config across devices)
+    // 4. Cloud Display Settings Sync (Safe non-secret display config only)
     try {
       const { data: setData, error: setErr } = await supabaseClient
         .from("settings_simple")
-        .select("*");
+        .select("key, value");
 
       if (!setErr && setData && Array.isArray(setData)) {
         setData.forEach(s => {
-          if (s.key === "admin_pin_hash" && s.value) {
-            localStorage.setItem("utsav_admin_pin_hash", s.value);
-            localStorage.removeItem("utsav_admin_pin");
-          } else if (s.key === "admin_pin" && s.value) {
-            localStorage.setItem("utsav_admin_pin_hash", hashPin(s.value));
-            localStorage.removeItem("utsav_admin_pin");
-          } else if (s.key === "upi_id" && s.value) {
+          if (s.key === "upi_id" && s.value) {
             localStorage.setItem("utsav_upi_id", s.value);
           } else if (s.key === "upi_name" && s.value) {
             localStorage.setItem("utsav_upi_name", s.value);
@@ -4038,24 +3765,8 @@ async function loadFromSupabase() {
             localStorage.setItem("utsav_target_budget", s.value);
           } else if (s.key === "live_url" && s.value) {
             localStorage.setItem("utsav_live_url", s.value);
-          } else if (s.key === "admin_email" && s.value) {
+          } else if (s.key === "admin_email" && s.value && isCurrentUserAdmin()) {
             localStorage.setItem("utsav_admin_email", s.value);
-          } else if (s.key === "volunteer_secret_codes" && s.value) {
-            try {
-              const cloudCodes = JSON.parse(s.value);
-              let changed = false;
-              volunteers.forEach(v => {
-                if (cloudCodes[v.id] && v.secretCode !== cloudCodes[v.id]) {
-                  v.secretCode = cloudCodes[v.id];
-                  changed = true;
-                }
-              });
-              if (changed) {
-                localStorage.setItem("utsav_vol_secret_codes", JSON.stringify(cloudCodes));
-                localStorage.setItem("utsav_volunteers", JSON.stringify(volunteers));
-                renderAdminVolunteersTable();
-              }
-            } catch (ce) {}
           }
         });
 
@@ -4218,9 +3929,9 @@ function closeGalleryLightbox() {
 }
 
 function openGalleryUploadModal() {
-  const pin = prompt("गॅलरीमध्ये फोटो जोडण्यासाठी ऍडमिन पिन टाका :");
-  if (!isCorrectAdminPin(pin)) {
-    alert("⚠️ चुकीचा ऍडमिन पिन! प्रवेश नाकारला.");
+  if (!isCurrentUserAdmin()) {
+    alert("🔒 गॅलरीमध्ये फोटो जोडण्यासाठी फक्त मुख्य ऍडमिन लॉगिन आवश्यक आहे.");
+    promptAdminPin();
     return;
   }
   const modal = document.getElementById("galleryUploadModal");
@@ -4323,9 +4034,9 @@ function saveNewGalleryRecord(title, year, type, url) {
 }
 
 function deleteGalleryItem(id) {
-  const pin = prompt("फोटो डिलीट करण्यासाठी ऍडमिन पिन टाका :");
-  if (!isCorrectAdminPin(pin)) {
-    alert("⚠️ चुकीचा ऍडमिन पिन! ");
+  if (!isCurrentUserAdmin()) {
+    alert("🔒 फोटो डिलीट करण्यासाठी फक्त मुख्य ऍडमिन लॉगिन आवश्यक आहे.");
+    promptAdminPin();
     return;
   }
 
@@ -4515,17 +4226,12 @@ async function sendRecoveryEmailOtp() {
   if (btn) { btn.disabled = true; btn.innerText = "पाठवत आहे..."; }
 
   try {
-    // Verify that email belongs to an authorized Admin or Volunteer before sending OTP
+    // Verify on server that email belongs to an active Admin or Volunteer before sending OTP
     let registeredRole = null;
     try {
       const { data: rpcRows, error: rpcErr } = await supabaseClient.rpc("check_registered_auth_email", { p_email: email });
       if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
         registeredRole = rpcRows[0].role;
-      } else if (rpcErr) {
-        // Pre-SQL fallback against local records
-        const localAdminEmail = (localStorage.getItem("utsav_admin_email") || "").toLowerCase();
-        if (localAdminEmail && localAdminEmail === email) registeredRole = "ADMIN";
-        else if (volunteers.some(v => (v.email || "").toLowerCase() === email)) registeredRole = "VOLUNTEER";
       }
     } catch (e) {}
 
@@ -4658,35 +4364,29 @@ async function submitNewRecoveredPassword(e) {
     }
 
     const activeEmail = (userRes?.user?.email || _recoveryVerifiedEmail || "").toLowerCase();
-    const isAdminEmail = ((localStorage.getItem("utsav_admin_email") || "").toLowerCase() === activeEmail) || _recoveryTargetRole === "ADMIN";
-    const newHash = hashPin(p1);
-    const secretPayload = isAdminEmail ? newHash : p1;
 
-    // 2. Sync new PIN hash or Volunteer code via JWT-verified Postgres RPC
+    // 2. Audit recovery & bind auth_user_id via JWT-verified Postgres RPC
     let serverRole = null;
     try {
       const { data: rpcRole, error: rpcErr } = await supabaseClient.rpc("complete_password_recovery_rpc", {
-        p_new_hash_or_code: secretPayload
+        p_new_hash_or_code: ""
       });
       if (!rpcErr && rpcRole) serverRole = rpcRole;
     } catch (e2) {}
 
-    if (serverRole === "ADMIN" || isAdminEmail) {
-      localStorage.setItem("utsav_admin_pin_hash", newHash);
+    if (serverRole === "ADMIN" || _recoveryTargetRole === "ADMIN") {
       clearAuthFailures("admin");
     } else {
-      const vol = volunteers.find(v => (v.email || "").toLowerCase() === activeEmail);
-      if (vol) {
-        vol.secretCode = p1.toUpperCase();
-        saveVolunteers(vol);
-      }
       clearAuthFailures("volunteer");
     }
+
+    await refreshAuthSessionProfile();
+    await loadFromSupabase();
 
     const modal = document.getElementById("setNewPasswordModal");
     if (modal) modal.classList.add("hidden");
     try { localStorage.removeItem("utsav_pending_pwd_recovery"); } catch (e) {}
-    alert("✓ नवीन पासवर्ड यशस्वीरीत्या सेव्ह झाला! आता तुम्ही नवीन पासवर्डने लॉगिन करू शकता.");
+    alert("✓ नवीन पासवर्ड यशस्वीरीत्या सेव्ह झाला! आता तुमचे खाते सुरक्षितपणे लॉगिन झाले आहे.");
   } catch (err) {
     showErr("⚠️ त्रुटी: " + (err.message || ""));
   } finally {
@@ -4734,9 +4434,13 @@ async function initAuthRecoveryListener() {
   try {
     if (supabaseClient.auth.onAuthStateChange) {
       supabaseClient.auth.onAuthStateChange(async (event, session) => {
-        if (event === "PASSWORD_RECOVERY") {
+        if (event === "SIGNED_OUT") {
+          currentAuthProfile = null;
+          checkVolunteerAuthUI();
+        } else if (event === "PASSWORD_RECOVERY") {
           await handleRecoveredSession(session, true);
         } else if (event === "SIGNED_IN") {
+          await refreshAuthSessionProfile();
           await handleRecoveredSession(session, false);
         }
       });
