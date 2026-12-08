@@ -10,36 +10,36 @@ const DEFAULT_SUPABASE_URL = "https://nkbcpqbgmaytqneyphta.supabase.co";
 const DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5rYmNwcWJnbWF5dHFuZXlwaHRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5MjUxODEsImV4cCI6MjEwODUwMTE4MX0.mVtKOt_mSNOIn-xW4fCSj45gCnYx6bnfH2alGh2CA-E";
 
 function initSupabaseFromStorage() {
-  const url = localStorage.getItem("utsav_sb_url") || DEFAULT_SUPABASE_URL;
-  const key = localStorage.getItem("utsav_sb_key") || DEFAULT_SUPABASE_KEY;
-  if (url && key) {
-    try {
-      supabaseClient = supabase.createClient(url, key);
-      console.log("✅ Supabase client initialized");
+  // Always pin to the verified project endpoint; purge any untrusted localStorage overrides
+  try {
+    localStorage.removeItem("utsav_sb_url");
+    localStorage.removeItem("utsav_sb_key");
+  } catch (e) {}
 
-      // Verify actual database connectivity in background
-      supabaseClient.from("collections_simple").select("id").limit(1).then(({ error }) => {
-        if (!error) {
-          updateSupabaseBadge(true, "✅ Cloud Live (सिंक चालू)");
-        } else {
-          console.warn("⚠️ Supabase connection warning (check table):", error.message);
-          updateSupabaseBadge(false, "⚠️ Cloud Offline (SQL तपासा)");
-        }
-      }).catch(err => {
-        console.warn("⚠️ Supabase connection catch:", err);
-        updateSupabaseBadge(false, "⚠️ Cloud Offline (लोकल मोड)");
-      });
+  try {
+    supabaseClient = supabase.createClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_KEY);
+    console.log("✅ Supabase client initialized");
 
-      return true;
-    } catch (e) {
-      console.warn("⚠️ Supabase init failed:", e);
-      supabaseClient = null;
-      updateSupabaseBadge(false, "Not Connected");
-      return false;
-    }
+    // Verify database connectivity against public-readable expenses table
+    supabaseClient.from("expenses_simple").select("id").limit(1).then(({ error }) => {
+      if (!error) {
+        updateSupabaseBadge(true, "✅ Cloud Live (Sync Active)");
+      } else {
+        console.warn("⚠️ Supabase connection warning (check table):", error.message);
+        updateSupabaseBadge(false, "⚠️ Cloud Offline (Check SQL)");
+      }
+    }).catch(err => {
+      console.warn("⚠️ Supabase connection catch:", err);
+      updateSupabaseBadge(false, "⚠️ Cloud Offline (Local Mode)");
+    });
+
+    return true;
+  } catch (e) {
+    console.warn("⚠️ Supabase init failed:", e);
+    supabaseClient = null;
+    updateSupabaseBadge(false, "Not Connected");
+    return false;
   }
-  updateSupabaseBadge(false, "Not Connected");
-  return false;
 }
 
 function updateSupabaseBadge(connected, text = null) {
@@ -50,7 +50,7 @@ function updateSupabaseBadge(connected, text = null) {
     badge.innerText = text || "✅ Cloud Live";
   } else {
     badge.className = "ml-auto text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300";
-    badge.innerText = text || "⚠️ Offline मोड";
+    badge.innerText = text || "⚠️ Offline Mode";
   }
 }
 
@@ -102,11 +102,11 @@ function isAllowedImageFile(file, maxSizeMb = 8) {
   if (!file) return false;
   const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
   if (!allowedTypes.includes((file.type || "").toLowerCase())) {
-    alert("⚠️ सुरक्षेसाठी फक्त JPG, PNG किंवा WEBP फोटो अपलोड करण्याची परवानगी आहे (SVG किंवा इतर फाइल्स बंद आहेत).");
+    alert("⚠️ For security reasons, only JPG, PNG, or WEBP photos are allowed (SVG and other file types are blocked).");
     return false;
   }
   if (file.size > maxSizeMb * 1024 * 1024) {
-    alert(`⚠️ फोटोची साईज ${maxSizeMb} MB पेक्षा कमी असावी.`);
+    alert(`⚠️ Photo size must be smaller than ${maxSizeMb} MB.`);
     return false;
   }
   return true;
@@ -148,6 +148,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   populateVolunteerDropdown();
   loadGallery();
   checkVolunteerAuthUI();
+  bindDelegatedActionListeners();
   init3dAndSmoothScrollUI();
 
   // 2. NOW check if page was opened via WhatsApp Digital Receipt Link (?receipt=SJ-2027-0001)
@@ -209,9 +210,9 @@ function startFestivalCountdown() {
 // 1. DATA INITIALIZATION & LOCALSTORAGE
 // -----------------------------------------------------------------------------
 function loadOrgBrandSettings() {
-  const orgName = localStorage.getItem("utsav_org_name") || "शिवाजी राजे संघटना";
-  const badge = localStorage.getItem("utsav_event_badge") || "19 Feb उत्सव";
-  const subtitle = localStorage.getItem("utsav_event_subtitle") || "छत्रपती शिवाजी महाराज जयंती महोत्सव (19 फेब्रुवारी)";
+  const orgName = localStorage.getItem("utsav_org_name") || "Shivaji Raje Sanghatana";
+  const badge = localStorage.getItem("utsav_event_badge") || "19 Feb Utsav";
+  const subtitle = localStorage.getItem("utsav_event_subtitle") || "Chhatrapati Shivaji Maharaj Jayanti Mahotsav (19 February)";
 
   const headerOrg = document.getElementById("headerOrgName");
   const headerBadge = document.getElementById("headerEventBadge");
@@ -322,13 +323,13 @@ function renderPublicVolunteers() {
   if (!container) return;
 
   if (countBadge) {
-    countBadge.innerText = `${volunteers.length} अधिकृत कार्यकर्ते`;
+    countBadge.innerText = `${volunteers.length} Authorized Volunteers`;
   }
 
   container.innerHTML = "";
 
   if (volunteers.length === 0) {
-    container.innerHTML = `<div class="col-span-full text-center py-6 text-slate-400 text-xs">कोणतीही कार्यकर्ता माहिती उपलब्ध नाही. ऍडमिन पॅनेलमधून जोडा.</div>`;
+    container.innerHTML = `<div class="col-span-full text-center py-6 text-slate-400 text-xs">No volunteer records available. Add volunteers from the Admin Panel.</div>`;
     return;
   }
 
@@ -353,18 +354,18 @@ function renderPublicVolunteers() {
             ${photoHtml}
             <div>
               <h4 class="text-xs font-bold text-slate-800 leading-tight">${escapeHtml(v.name)}</h4>
-              <p class="text-[10px] text-slate-400">${escapeHtml(v.area || "सोसायटी परिसर")}</p>
+              <p class="text-[10px] text-slate-400">${escapeHtml(v.area || "Society Area")}</p>
             </div>
           </div>
           <span class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-semibold">
-            ${receiptCount} पावत्या
+            ${receiptCount} receipts
           </span>
         </div>
 
         <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
           ${safeTel
             ? `<a href="tel:${escapeHtml(safeTel)}" class="text-[11px] font-mono font-semibold text-slate-600 hover:text-bhagwa-700 flex items-center gap-1"><i data-lucide="phone" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(v.phone)}</a>`
-            : `<span class="text-[11px] font-semibold text-slate-500 flex items-center gap-1"><i data-lucide="shield-check" class="w-3 h-3 text-emerald-600"></i> ${escapeHtml(v.role || "अधिकृत कार्यकर्ता")}</span>`}
+            : `<span class="text-[11px] font-semibold text-slate-500 flex items-center gap-1"><i data-lucide="shield-check" class="w-3 h-3 text-emerald-600"></i> ${escapeHtml(v.role || "Authorized Volunteer")}</span>`}
           <span class="font-extrabold text-emerald-700">₹${totalAmount.toLocaleString("en-IN")}</span>
         </div>
       </div>
@@ -392,7 +393,7 @@ function populateVolunteerDropdown() {
   }
 
   if (volunteers.length === 0) {
-    select.innerHTML = `<option value="अधिकृत कार्यकर्ता">अधिकृत कार्यकर्ता</option>`;
+    select.innerHTML = `<option value="Authorized Volunteer">Authorized Volunteer</option>`;
     return;
   }
 
@@ -613,8 +614,8 @@ async function updateNextReceiptNumber() {
     }
   });
 
-  // Check Supabase Cloud highest receipt_no only if local is empty
-  if (supabaseClient && collections.length === 0) {
+  // Check Supabase Cloud highest receipt_no only if local is empty and authenticated
+  if (supabaseClient && collections.length === 0 && currentAuthProfile) {
     try {
       const { data, error } = await supabaseClient
         .from("collections_simple")
@@ -708,7 +709,7 @@ function renderQrSafely(container, text, size = 120) {
   }
 
   // Safe offline fallback: Never leak UPI IDs or financial parameters to third-party servers
-  container.innerHTML = `<div class="p-3 text-center text-[10px] text-amber-900 font-semibold border border-amber-300 rounded-lg bg-amber-50">QR कोड लोड होत आहे... कृपया क्षणभर थांबा किंवा रिफ्रेश करा.</div>`;
+  container.innerHTML = `<div class="p-3 text-center text-[10px] text-amber-900 font-semibold border border-amber-300 rounded-lg bg-amber-50">Loading QR code... Please wait a moment or refresh.</div>`;
 }
 
 // Helper: NPCI compliant Clean ASCII Payee Name (prevents scanner crashes)
@@ -759,7 +760,7 @@ function generateLiveUpiQr(amount) {
   if (!upiQrContainer) return;
 
   const { isConfigured, upiId } = checkUpiIdStatus();
-  const upiName = localStorage.getItem("utsav_upi_name") || "शिवाजी राजे संघटना";
+  const upiName = localStorage.getItem("utsav_upi_name") || "Shivaji Raje Sanghatana";
 
   // Update locked account display
   const displayId = document.getElementById("displayLockedUpiId");
@@ -768,7 +769,7 @@ function generateLiveUpiQr(amount) {
     if (isConfigured) {
       displayId.innerText = upiId;
     } else {
-      displayId.innerHTML = `<span class="text-amber-700 font-semibold text-xs">⚠️ अधिकृत खाते लोड होत आहे / सेट करणे बाकी</span>`;
+      displayId.innerHTML = `<span class="text-amber-700 font-semibold text-xs">⚠️ Loading / official account not configured yet</span>`;
     }
   }
   if (displayName) displayName.innerText = upiName;
@@ -777,7 +778,7 @@ function generateLiveUpiQr(amount) {
     const upiUrl = buildStandardUpiUrl(amount);
     renderQrSafely(upiQrContainer, upiUrl, 130);
   } else {
-    upiQrContainer.innerHTML = `<div class="p-2 text-center text-[10px] text-slate-500 font-semibold"><i data-lucide="clock" class="w-5 h-5 mx-auto mb-1 text-amber-500"></i>अधिकृत खाते लोड होत आहे...</div>`;
+    upiQrContainer.innerHTML = `<div class="p-2 text-center text-[10px] text-slate-500 font-semibold"><i data-lucide="clock" class="w-5 h-5 mx-auto mb-1 text-amber-500"></i>Loading official account...</div>`;
     lucide.createIcons();
   }
 }
@@ -788,13 +789,13 @@ function generateLiveUpiQr(amount) {
 let currentDirectAmount = 501;
 
 function openDirectUpiModal() {
-  const orgName = localStorage.getItem("utsav_org_name") || "शिवाजी राजे संघटना";
+  const orgName = localStorage.getItem("utsav_org_name") || "Shivaji Raje Sanghatana";
   const { isConfigured, upiId } = checkUpiIdStatus();
 
   document.getElementById("directModalOrgName").innerText = orgName;
   const idEl = document.getElementById("directModalUpiId");
   if (idEl) {
-    idEl.innerText = isConfigured ? upiId : "अधिकृत UPI ID लोड होत आहे...";
+    idEl.innerText = isConfigured ? upiId : "Loading official UPI ID...";
   }
 
   setDirectUpiAmount(currentDirectAmount);
@@ -811,7 +812,7 @@ function setDirectUpiAmount(amount) {
   currentDirectAmount = amount;
   const upiUrl = buildStandardUpiUrl(amount);
 
-  document.getElementById("directModalAmountDisplay").innerText = `स्कॅन करा: ₹${amount.toLocaleString("en-IN")}.00`;
+  document.getElementById("directModalAmountDisplay").innerText = `Scan & Pay: ₹${amount.toLocaleString("en-IN")}.00`;
 
   // Highlight selected chip
   document.querySelectorAll(".amt-chip").forEach(btn => {
@@ -833,7 +834,7 @@ function handleDirectCustomAmt(val) {
     const upiUrl = buildStandardUpiUrl(amt);
     const displayEl = document.getElementById("directModalAmountDisplay");
     if (displayEl) {
-      displayEl.innerText = `स्कॅन करा: ₹${amt.toLocaleString("en-IN")}.00`;
+      displayEl.innerText = `Scan & Pay: ₹${amt.toLocaleString("en-IN")}.00`;
     }
     // Deselect preset chips
     document.querySelectorAll(".amt-chip").forEach(btn => {
@@ -848,7 +849,7 @@ function setDirectUpiOpenAmount() {
   // Amount is null -> generates open/flexible UPI intent without &am= parameter
   const upiUrl = buildStandardUpiUrl(null);
 
-  document.getElementById("directModalAmountDisplay").innerText = "स्कॅन करून PhonePe/GPay वर स्वतः हवी ती रक्कम टाका (Any Amount)";
+  document.getElementById("directModalAmountDisplay").innerText = "Scan with PhonePe/GPay and enter any amount";
 
   document.querySelectorAll(".amt-chip").forEach(btn => {
     btn.className = "amt-chip px-2.5 py-1 text-xs font-bold rounded-lg border border-slate-300 hover:border-bhagwa-500 bg-slate-50 text-slate-700";
@@ -868,13 +869,13 @@ function setDirectUpiOpenAmount() {
 function copyUpiId() {
   const upiId = getActiveUpiId();
   if (!upiId) {
-    alert("⚠️ अधिकृत UPI ID अद्याप सेट केलेला नाही. कृपया ऍडमिन पॅनलमधून सेट करा.");
+    alert("⚠️ Official UPI ID is not configured yet. Please set it in the Admin Panel.");
     return;
   }
   navigator.clipboard.writeText(upiId).then(() => {
-    alert(`✓ UPI ID कॉपी झाला: ${upiId}\nPhonePe किंवा Google Pay मध्ये पेस्ट करून थेट पेमेंट करू शकता.`);
+    alert(`✓ UPI ID copied: ${upiId}\nYou can paste it in PhonePe or Google Pay to send payment directly.`);
   }).catch(() => {
-    prompt("UPI ID कॉपी करा:", upiId);
+    prompt("Copy UPI ID:", upiId);
   });
 }
 
@@ -899,20 +900,20 @@ function validateUtrLive(val) {
   input.value = clean;
 
   if (clean.length === 0) {
-    badge.innerText = "0/12 अंक आवश्यक";
+    badge.innerText = "0/12 digits required";
     badge.className = "text-[10px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300";
     input.className = "w-full text-xs px-3 py-2 border-2 border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-bhagwa-500 font-mono font-bold tracking-widest text-slate-900 bg-white shadow-inner";
     return;
   }
 
   if (clean.length < 12) {
-    badge.innerText = `🟡 ${clean.length}/12 अंक`;
+    badge.innerText = `🟡 ${clean.length}/12 digits`;
     badge.className = "text-[10px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300";
     input.className = "w-full text-xs px-3 py-2 border-2 border-amber-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-bhagwa-500 font-mono font-bold tracking-widest text-slate-900 bg-white shadow-inner";
   } else {
     // Exactly 12 digits: Check fake patterns
     if (isSuspiciousUtr(clean)) {
-      badge.innerText = `🚨 बनावट/फेक UTR नमुना!`;
+      badge.innerText = `🚨 Suspicious / Fake UTR pattern!`;
       badge.className = "text-[10px] font-mono font-bold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full border border-rose-300";
       input.className = "w-full text-xs px-3 py-2 border-2 border-rose-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500 font-mono font-bold tracking-widest text-rose-900 bg-rose-50";
       return;
@@ -921,11 +922,11 @@ function validateUtrLive(val) {
     // Check duplicate
     const duplicate = collections.find(c => c.transactionRef && c.transactionRef === clean);
     if (duplicate) {
-      badge.innerText = `🚨 डुप्लिकेट UTR!`;
+      badge.innerText = `🚨 Duplicate UTR!`;
       badge.className = "text-[10px] font-mono font-bold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full border border-rose-300";
       input.className = "w-full text-xs px-3 py-2 border-2 border-rose-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500 font-mono font-bold tracking-widest text-rose-900 bg-rose-50";
     } else {
-      badge.innerText = `✓ 12-अंकी वैध UTR`;
+      badge.innerText = `✓ Valid 12-digit UTR`;
       badge.className = "text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full border border-emerald-300";
       input.className = "w-full text-xs px-3 py-2 border-2 border-emerald-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold tracking-widest text-emerald-900 bg-emerald-50/40";
     }
@@ -937,7 +938,7 @@ async function handleDonationSubmit(e) {
 
   const activeVol = getActiveLoggedInVolunteer();
   if (!activeVol) {
-    alert("⚠️ केवळ अधिकृत लॉगिन केलेले कार्यकर्तेच पावती फाडू शकतात!\nकृपया आधी आपला नोंदणीकृत Email ID व पासवर्ड टाकून लॉगिन करा.");
+    alert("⚠️ Only authorized logged-in volunteers can issue receipts!\nPlease sign in first using your registered Email ID and password.");
     checkVolunteerAuthUI();
     return;
   }
@@ -953,12 +954,12 @@ async function handleDonationSubmit(e) {
 
   // Strict Donation Amount Validation
   if (isNaN(amount) || amount <= 0) {
-    alert("⚠️ कृपया वैध वर्गणी रक्कम टाका (किमान ₹1)!");
+    alert("⚠️ Please enter a valid donation amount (minimum ₹1)!");
     document.getElementById("donationAmount").focus();
     return;
   }
   if (amount > 10000000) {
-    alert("⚠️ वर्गणी रक्कम मर्यादेपेक्षा जास्त आहे (कमाल ₹1 कोटी)!");
+    alert("⚠️ Donation amount exceeds the maximum allowed limit (₹1 Crore)!");
     document.getElementById("donationAmount").focus();
     return;
   }
@@ -977,20 +978,20 @@ async function handleDonationSubmit(e) {
     transactionRef = document.getElementById("transactionRef").value.trim().replace(/[^0-9]/g, "");
 
     if (!transactionRef) {
-      alert("⚠️ पेमेंट यशस्वी झाल्याशिवाय पावती जनरेट होणार नाही!\n\nकृपया डोनरच्या PhonePe/GooglePay वर पेमेंट सक्सेस झाल्यावर आलेला 12-अंकी UTR नंबर खाली टाका.");
+      alert("⚠️ Receipt cannot be generated without confirmed payment!\n\nPlease enter the 12-digit UTR number from the donor's PhonePe/Google Pay success screen below.");
       document.getElementById("transactionRef").focus();
       return;
     }
 
     if (transactionRef.length !== 12) {
-      alert(`⚠️ अवैध UTR नंबर (${transactionRef.length}/12 अंक)!\n\nबँकेचा UTR नंबर नेमका 12 अंकी असतो (उदा. 429182736152). कृपया डोनरच्या फोनपे/गुगलपे स्क्रीनवर पुन्हा तपासा.`);
+      alert(`⚠️ Invalid UTR number (${transactionRef.length}/12 digits)!\n\nA bank UTR number is always exactly 12 digits (e.g. 429182736152). Please re-check on the donor's payment screen.`);
       document.getElementById("transactionRef").focus();
       return;
     }
 
     // Check suspicious/random patterns (e.g. 111111111111, 123456789012, 000000000000)
     if (isSuspiciousUtr(transactionRef)) {
-      alert(`🚨 बनावट UTR अलर्ट (Fake Pattern Detected):\n\nहा UTR नंबर (${transactionRef}) अवैध वाटतो (उदा. सलग आकडे किंवा डमी पॅटर्न).\n\nकृपया डोनरच्या PhonePe/GooglePay वरील मूळ 12-अंकी बँक UTR तपासून प्रविष्ट करा.`);
+      alert(`🚨 Fake UTR Pattern Detected:\n\nThis UTR number (${transactionRef}) appears invalid (repeating digits or dummy sequence).\n\nPlease verify and enter the genuine 12-digit bank UTR from the donor's PhonePe/Google Pay receipt.`);
       document.getElementById("transactionRef").focus();
       return;
     }
@@ -998,7 +999,7 @@ async function handleDonationSubmit(e) {
     // 1. Local Duplicate UTR check
     const duplicate = collections.find(c => c.transactionRef && c.transactionRef === transactionRef && c.status !== "CANCELLED");
     if (duplicate) {
-      alert(`🚨 फसवणूक अलर्ट (Duplicate Payment Detected):\n\nहा UTR नंबर (${transactionRef}) आधीच पावती क्र. ${duplicate.receiptNo} (${duplicate.donorName}) साठी वापरला गेला आहे!\n\nएकाच पेमेंटवर दोन पावत्या बनवता येणार नाहीत.`);
+      alert(`🚨 Duplicate Payment Detected:\n\nThis UTR number (${transactionRef}) has already been used for Receipt No. ${duplicate.receiptNo} (${duplicate.donorName})!\n\nTwo receipts cannot be issued for the same payment.`);
       document.getElementById("transactionRef").focus();
       return;
     }
@@ -1014,7 +1015,7 @@ async function handleDonationSubmit(e) {
           .limit(1);
 
         if (!cUtrErr && cloudUtr && cloudUtr.length > 0) {
-          alert(`🚨 फसवणूक अलर्ट (Cloud Duplicate UTR Detected):\n\nहा UTR नंबर (${transactionRef}) दुसऱ्या मोबाईलवरून पावती क्र. ${cloudUtr[0].receipt_no} (${cloudUtr[0].donor_name}) साठी आधीच वापरला गेला आहे!\n\nकृपया खरा UTR नंबर प्रविष्ट करा.`);
+          alert(`🚨 Cloud Duplicate UTR Detected:\n\nThis UTR number (${transactionRef}) was already recorded from another device for Receipt No. ${cloudUtr[0].receipt_no} (${cloudUtr[0].donor_name})!\n\nPlease enter a valid unused UTR.`);
           document.getElementById("transactionRef").focus();
           return;
         }
@@ -1031,7 +1032,7 @@ async function handleDonationSubmit(e) {
   );
 
   if (duplicatePhoneOrFlat) {
-    const cont = confirm(`⚠️ संभाव्य दुबार नोंद इशारा (Duplicate Warning):\n\nयापूर्वीच पावती क्र. ${duplicatePhoneOrFlat.receiptNo} वर ${duplicatePhoneOrFlat.donorName} (फ्लॅट: ${duplicatePhoneOrFlat.wing}-${duplicatePhoneOrFlat.flat}) यांच्याकडून ₹${duplicatePhoneOrFlat.amount} ची नोंद झाली आहे.\n\nतुम्हाला तरीही नवीन पावती बनवायची आहे का?`);
+    const cont = confirm(`⚠️ Possible Duplicate Entry Warning:\n\nReceipt No. ${duplicatePhoneOrFlat.receiptNo} has already been recorded for ${duplicatePhoneOrFlat.donorName} (Flat: ${duplicatePhoneOrFlat.wing}-${duplicatePhoneOrFlat.flat}) for ₹${duplicatePhoneOrFlat.amount}.\n\nDo you still want to create a new receipt?`);
     if (!cont) return;
   }
 
@@ -1080,7 +1081,7 @@ async function handleDonationSubmit(e) {
   // Update Live Preview Card
   document.getElementById("prevReceiptNo").innerText = newRecord.receiptNo;
   document.getElementById("prevDonorName").innerText = newRecord.donorName;
-  document.getElementById("prevAddress").innerText = `${newRecord.wing}, ${newRecord.society} (फ्लॅट: ${newRecord.flat})`;
+  document.getElementById("prevAddress").innerText = `${newRecord.wing}, ${newRecord.society} (Flat: ${newRecord.flat})`;
   document.getElementById("prevPaymentMode").innerText = `${newRecord.mode} (${newRecord.status})`;
   document.getElementById("prevAmount").innerText = `₹${newRecord.amount.toFixed(2)}`;
   document.getElementById("prevVolunteer").innerText = newRecord.volunteer;
@@ -1116,7 +1117,7 @@ async function handleDonationSubmit(e) {
   if (shouldSendWhatsApp && newRecord.phone) {
     shareReceiptPdfOnWhatsApp(newRecord);
   } else {
-    alert(`✓ पावती क्र. ${newRecord.receiptNo} यशस्वीरीत्या तयार झाली आणि रजिस्टरमध्ये जोडली!\nरक्कम: ₹${newRecord.amount}\nपेमेंट: ${newRecord.mode} ${newRecord.transactionRef ? '(UTR: ' + newRecord.transactionRef + ')' : ''}`);
+    alert(`✓ Receipt No. ${newRecord.receiptNo} generated successfully and added to the register!\nAmount: ₹${newRecord.amount}\nPayment: ${newRecord.mode} ${newRecord.transactionRef ? '(UTR: ' + newRecord.transactionRef + ')' : ''}`);
   }
 
   document.getElementById("donationForm").reset();
@@ -1124,30 +1125,32 @@ async function handleDonationSubmit(e) {
   if (txRef) txRef.value = "";
   const utrBadge = document.getElementById("utrStatusBadge");
   if (utrBadge) {
-    utrBadge.innerText = "0/12 अंक आवश्यक";
+    utrBadge.innerText = "0/12 digits required";
     utrBadge.className = "text-[10px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300";
   }
   setPaymentMode("CASH");
   updateNextReceiptNumber();
 }
 
+function getSafeLiveBaseUrl() {
+  const raw = localStorage.getItem("utsav_live_url") || "";
+  const safeConfigured = sanitizeSafeUrl(raw, false);
+  if (safeConfigured) return safeConfigured.replace(/\/+$/, "");
+  if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+    return (window.location.origin + window.location.pathname).replace(/\/+$/, "");
+  }
+  return "https://shivajiraje.vercel.app";
+}
+
 function copyOnlyReceiptLink() {
   const receiptNo = document.getElementById("prevReceiptNo")?.innerText || "SJ-2027-0001";
-  let baseUrl = localStorage.getItem("utsav_live_url");
-  if (!baseUrl || baseUrl.trim() === "") {
-    if (window.location.protocol === "http:" || window.location.protocol === "https:") {
-      baseUrl = window.location.href.split("?")[0];
-    } else {
-      baseUrl = "https://utsav-ledger.vercel.app";
-    }
-  }
-  baseUrl = baseUrl.replace(/\/+$/, "");
-  const directLink = `${baseUrl}?receipt=${receiptNo}&download=pdf`;
+  const baseUrl = getSafeLiveBaseUrl();
+  const directLink = `${baseUrl}?receipt=${encodeURIComponent(receiptNo)}&download=pdf`;
 
   navigator.clipboard.writeText(directLink).then(() => {
-    alert(`✓ थेट PDF पावती लिंक क्लिपबोर्डवर कॉपी झाली!\n${directLink}`);
+    alert(`✓ Direct PDF receipt link copied to clipboard!\n${directLink}`);
   }).catch(() => {
-    prompt("पावती लिंक कॉपी करा:", directLink);
+    prompt("Copy receipt link:", directLink);
   });
 }
 
@@ -1179,7 +1182,7 @@ async function generateReceiptPdfBlob(item) {
 
   const opt = {
     margin: [6, 6, 6, 6],
-    filename: `पावती-${item.receiptNo}.pdf`,
+    filename: `Receipt-${item.receiptNo}.pdf`,
     image: { type: 'jpeg', quality: 0.98 },
     html2canvas: { scale: 2, useCORS: true, logging: false },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
@@ -1213,7 +1216,7 @@ async function downloadActiveReceiptPdf(item = null) {
   }
 
   if (!item) {
-    alert("⚠️ अद्याप कोणतीही पावती तयार झालेली नाही!");
+    alert("⚠️ No receipt has been generated yet!");
     return;
   }
 
@@ -1242,7 +1245,7 @@ async function downloadActiveReceiptPdf(item = null) {
 
   const opt = {
     margin: [6, 6, 6, 6],
-    filename: `पावती-${item.receiptNo}.pdf`,
+    filename: `Receipt-${item.receiptNo}.pdf`,
     image: { type: 'jpeg', quality: 0.98 },
     html2canvas: { scale: 2, useCORS: true, logging: false },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
@@ -1310,14 +1313,14 @@ function shareReceiptPdfOnWhatsApp(item = null) {
         amount: parseFloat(fAmt || "0"),
         mode: document.getElementById("paymentMode")?.value || "CASH",
         status: "RECEIVED",
-        volunteer: document.getElementById("volunteerSelect")?.value || "शिरसाठ सचिन",
+        volunteer: document.getElementById("volunteerSelect")?.value || "Sachin Shirsat",
         date: new Date().toISOString().split("T")[0]
       };
     }
   }
 
   if (!item) {
-    alert("⚠️ अद्याप कोणतीही पावती निवडलेली नाही!");
+    alert("⚠️ No receipt selected yet!");
     return;
   }
 
@@ -1325,7 +1328,7 @@ function shareReceiptPdfOnWhatsApp(item = null) {
   const cleanPhone = getCleanWhatsAppPhone(rawPhone);
 
   if (!cleanPhone || cleanPhone.length < 10) {
-    alert("⚠️ डोनरचा फोन नंबर उपलब्ध नाही किंवा चुकीचा आहे!\nकृपया पावतीमध्ये डोनरचा १०-अंकी वैध मोबाइल नंबर टाका.");
+    alert("⚠️ Donor phone number is missing or invalid!\nPlease enter a valid 10-digit mobile number.");
     return;
   }
 
@@ -1360,7 +1363,7 @@ function shareReceiptPdfOnWhatsApp(item = null) {
     // ON PC / LAPTOP:
     // Open web.whatsapp.com directly in a new tab so chat loads automatically
     const webWhatsAppUrl = `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`;
-    const win = window.open(webWhatsAppUrl, "_blank");
+    const win = window.open(webWhatsAppUrl, "_blank", "noopener,noreferrer");
     if (!win || win.closed || typeof win.closed === "undefined") {
       window.location.href = webWhatsAppUrl;
     }
@@ -1409,47 +1412,37 @@ function formatReceiptDateTime(item) {
 }
 
 function formatWhatsAppReceipt(item) {
-  const orgName = localStorage.getItem("utsav_org_name") || "शिवाजी राजे संघटना";
-  const eventSubtitle = localStorage.getItem("utsav_event_subtitle") || "छत्रपती शिवाजी महाराज जयंती महोत्सव (19 फेब्रुवारी)";
-
-  let baseUrl = localStorage.getItem("utsav_live_url");
-  if (!baseUrl || baseUrl.trim() === "") {
-    if (window.location.protocol === "http:" || window.location.protocol === "https:") {
-      baseUrl = window.location.href.split("?")[0];
-    } else {
-      baseUrl = "https://utsav-ledger.vercel.app";
-    }
-  }
-
-  baseUrl = baseUrl.replace(/\/+$/, "");
+  const orgName = localStorage.getItem("utsav_org_name") || "Shivaji Raje Sanghatana";
+  const eventSubtitle = localStorage.getItem("utsav_event_subtitle") || "Chhatrapati Shivaji Maharaj Jayanti Mahotsav (19 February)";
+  const baseUrl = getSafeLiveBaseUrl();
   // Direct PDF download link
   const directReceiptLink = `${baseUrl}?receipt=${encodeURIComponent(item.receiptNo)}&amount=${item.amount}&download=pdf`;
   const displayDateTime = formatReceiptDateTime(item);
 
-  return `🚩 *जय भवानी | जय शिवाजी* 🚩
+  return `🚩 *Jai Bhavani | Jai Shivaji* 🚩
 =============================
 🏛️ *${orgName.toUpperCase()}*
 ✨ *${eventSubtitle}*
 =============================
 
-सस्नेह नमस्कार श्री/श्रीमती *${item.donorName}*,
-उत्सवासाठी आपली वर्गणी यशस्वीरीत्या जमा झाली असून अधिकृत पावती PDF स्वरूपात तयार आहे:
+Warm greetings Mr./Ms. *${item.donorName}*,
+Your contribution for the festival has been received and your official digital receipt is ready in PDF format:
 
-📄 *पावती क्र:* ${item.receiptNo}
-📅 *दिनांक व वेळ:* ${displayDateTime}
-🏠 *पत्ता:* ${item.wing || ''}, ${item.society || ''} ${item.flat ? '(फ्लॅट: ' + item.flat + ')' : ''}
-💰 *रक्कम:* ₹${parseFloat(item.amount).toLocaleString("en-IN")}/- (${formatMarathiCurrencyWords(item.amount)})
-💳 *मोड:* ${item.mode} (${item.status || 'RECEIVED'})${item.transactionRef ? `\n🔢 *बँक UTR क्र:* ${item.transactionRef}` : ''}
-👤 *कार्यकर्ता:* ${item.volunteer || 'अधिकृत कमिटी'}
+📄 *Receipt No:* ${item.receiptNo}
+📅 *Date & Time:* ${displayDateTime}
+🏠 *Address:* ${item.wing || ''}, ${item.society || ''} ${item.flat ? '(Flat: ' + item.flat + ')' : ''}
+💰 *Amount:* ₹${parseFloat(item.amount).toLocaleString("en-IN")}/- (${formatMarathiCurrencyWords(item.amount)})
+💳 *Mode:* ${item.mode} (${item.status || 'RECEIVED'})${item.transactionRef ? `\n🔢 *Bank UTR No:* ${item.transactionRef}` : ''}
+👤 *Volunteer:* ${item.volunteer || 'Authorized Committee'}
 
-📥 *आपली अधिकृत A4 PDF पावती डाउनलोड करण्यासाठी खालील लिंकवर क्लिक करा:*
+📥 *Click the link below to view & download your official A4 PDF receipt:*
 
 ${directReceiptLink}
 
-(टीप: वरील लिंकवर क्लिक करताच तुमची अधिकृत PDF पावती थेट उघडेल व आपोआप सेव्ह होईल)
+(Note: Clicking the link above opens your official verified PDF receipt directly.)
 
-आपल्या सहकार्याबद्दल मनःपूर्वक धन्यवाद! 🙏
-|| जय भवानी | जय शिवाजी ||`;
+Thank you sincerely for your generous support! 🙏
+|| Jai Bhavani | Jai Shivaji ||`;
 }
 
 function isAuthorizedToShareReceipt() {
@@ -1461,7 +1454,7 @@ function resendWhatsApp(id) {
   if (!item) return;
 
   if (!isAuthorizedToShareReceipt()) {
-    alert("🔒 अनधिकृत कृती! पावती WhatsApp वर पाठवण्यासाठी कृपया आधी अधिकृत कार्यकर्ता किंवा ऍडमिन खात्याने लॉगिन करा.");
+    alert("🔒 Unauthorized action! Please sign in with an authorized Volunteer or Admin account before sending receipts on WhatsApp.");
     switchTab("donation");
     return;
   }
@@ -1478,57 +1471,49 @@ function resendWhatsApp(id) {
 // -----------------------------------------------------------------------------
 
 function formatMarathiCurrencyWords(num) {
-  if (!num || isNaN(num) || num <= 0) return "शून्य रुपये फक्त";
+  if (!num || isNaN(num) || num <= 0) return "Zero Rupees Only";
   num = Math.floor(num);
 
-  const units = [
-    "", "एक", "दोन", "तीन", "चार", "पाच", "सहा", "सात", "आठ", "नऊ", "दहा",
-    "अकरा", "बारा", "तेरा", "चौदा", "पंधरा", "सोळा", "सतरा", "अठरा", "एकोणीस", "वीस",
-    "एकवीस", "बावीस", "तेवीस", "चोवीस", "पंचवीस", "सव्वीस", "सत्तावीस", "अठ्ठावीस", "एकोणतीस", "तीस",
-    "एकतीस", "बत्तीस", "तेहेतीस", "चौतीस", "पस्तीस", "छत्तीस", "सदतीस", "अडतीस", "एकेचाळीस", "चाळीस",
-    "एक्केचाळीस", "बेचाळीस", "त्रेचाळीस", "चव्वेचाळीस", "पंचेचाळीस", "शेचाळीस", "सत्तेचाळीस", "अठ्ठेचाळीस", "एकोणपन्नास", "पन्नास",
-    "एक्कावन्न", "बावन्न", "त्रेपन्न", "चोपन्न", "पंचावन्न", "छप्पन्न", "सत्तावन्न", "अठ्ठावन्न", "एकोणसाठ", "साठ",
-    "एकसष्ठ", "बासष्ठ", "त्रेसष्ठ", "चौसष्ठ", "पासष्ठ", "सहासष्ठ", "सदुसष्ठ", "अडुसष्ठ", "एकोणसत्तर", "सत्तर",
-    "एकाहत्तर", "बाहत्तर", "त्र्याहत्तर", "चौऱ्याहत्तर", "पंच्याहत्तर", "शहात्तर", "सत्त्याहत्तर", "अठ्ठ्याहत्तर", "एकोणऐंशी", "ऐंशी",
-    "एक्याऐंशी", "ब्याऐंशी", "त्र्याऐंशी", "चौऱ्याऐंशी", "पंच्याऐंशी", "शहाऐंशी", "सत्त्याऐंशी", "अठ्ठ्याऐंशी", "एकोणनव्वद", "नव्वद",
-    "एक्याण्णव", "ब्याण्णव", "त्र्याण्णव", "चौऱ्याण्णव", "पंच्याण्णव", "शहाण्णव", "सत्त्याण्णव", "अठ्ठाण्णव", "नव्व्याण्णव"
+  const ones = [
+    "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+    "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"
   ];
+  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
 
-  const hundreds = ["", "एकशे", "दोनशे", "तीनशे", "चारशे", "पाचशे", "सहाशे", "सातशे", "आठशे", "नऊशे"];
+  const twoDigits = (n) => {
+    if (n < 20) return ones[n];
+    const t = Math.floor(n / 10);
+    const o = n % 10;
+    return tens[t] + (o ? " " + ones[o] : "");
+  };
 
   let words = [];
 
-  // Crores (कोटी)
   if (num >= 10000000) {
     const cr = Math.floor(num / 10000000);
-    words.push((units[cr] || cr) + " कोटी");
+    words.push((cr < 100 ? twoDigits(cr) : cr) + " Crore");
     num %= 10000000;
   }
-  // Lakhs (लाख)
   if (num >= 100000) {
     const lk = Math.floor(num / 100000);
-    words.push((units[lk] || lk) + " लाख");
+    words.push(twoDigits(lk) + " Lakh");
     num %= 100000;
   }
-  // Thousands (हजार)
   if (num >= 1000) {
     const th = Math.floor(num / 1000);
-    words.push((units[th] || th) + " हजार");
+    words.push(twoDigits(th) + " Thousand");
     num %= 1000;
   }
-  // Hundreds (शे)
   if (num >= 100) {
     const h = Math.floor(num / 100);
-    if (h === 1) words.push("एकशे");
-    else words.push(hundreds[h] || (units[h] + " शे"));
+    words.push(ones[h] + " Hundred");
     num %= 100;
   }
-  // Remaining (1-99)
   if (num > 0) {
-    words.push(units[num] || num);
+    words.push(twoDigits(num));
   }
 
-  return words.join(" ") + " रुपये फक्त";
+  return words.join(" ") + " Rupees Only";
 }
 
 let isExternalDonorReceipt = false;
@@ -1604,11 +1589,23 @@ async function enterStandaloneReceiptMode(receiptNo, isExternal = false) {
     }
     if (supabaseClient) {
       try {
-        const { data, error } = await supabaseClient
-          .from("collections_simple")
-          .select("*")
-          .ilike("receipt_no", cleanReceiptNo)
-          .maybeSingle();
+        let data = null;
+        let error = null;
+        if (currentAuthProfile) {
+          const res = await supabaseClient
+            .from("collections_simple")
+            .select("*")
+            .ilike("receipt_no", cleanReceiptNo)
+            .maybeSingle();
+          data = res.data;
+          error = res.error;
+        } else {
+          const res = await supabaseClient.rpc("get_receipt_by_number_rpc", {
+            p_receipt_no: cleanReceiptNo
+          });
+          error = res.error;
+          data = Array.isArray(res.data) && res.data.length > 0 ? res.data[0] : null;
+        }
 
         if (data && !error) {
           let cTime = "";
@@ -1662,7 +1659,7 @@ async function enterStandaloneReceiptMode(receiptNo, isExternal = false) {
     if (errorBox) {
       const errorText = document.getElementById("receiptDocErrorText");
       if (errorText) {
-        errorText.innerText = `पावती क्रमांक "${receiptNo}" सापडला नाही किंवा ही पावती रद्द करण्यात आली आहे. कृपया अधिकृत पावती क्रमांक तपासा.`;
+        errorText.innerText = `Receipt No. "${receiptNo}" was not found or has been cancelled. Please verify the official receipt number.`;
       }
       errorBox.classList.remove("hidden");
     }
@@ -1672,8 +1669,8 @@ async function enterStandaloneReceiptMode(receiptNo, isExternal = false) {
 }
 
 function populateStandaloneReceiptCard(item) {
-  const orgName = localStorage.getItem("utsav_org_name") || "शिवाजी राजे संघटना";
-  const eventSubtitle = localStorage.getItem("utsav_event_subtitle") || "छत्रपती शिवाजी महाराज जयंती महोत्सव (19 फेब्रुवारी)";
+  const orgName = localStorage.getItem("utsav_org_name") || "Shivaji Raje Sanghatana";
+  const eventSubtitle = localStorage.getItem("utsav_event_subtitle") || "Chhatrapati Shivaji Maharaj Jayanti Mahotsav (19 February)";
 
   const orgEl = document.getElementById("receiptDocOrgName");
   const subEl = document.getElementById("receiptDocSubtitle");
@@ -1699,14 +1696,14 @@ function populateStandaloneReceiptCard(item) {
   if (dateTimeEl) dateTimeEl.innerText = fullDateTime;
   if (nameEl) nameEl.innerText = item.donorName;
   if (phoneEl) {
-    phoneEl.innerText = item.phone ? `+91 ${item.phone}` : "उपलब्ध नाही";
+    phoneEl.innerText = item.phone ? `+91 ${item.phone}` : "Not available";
   }
 
   let addressText = [];
   if (item.wing) addressText.push(item.wing);
   if (item.society) addressText.push(item.society);
-  if (item.flat) addressText.push(`(फ्लॅट: ${item.flat})`);
-  if (addrEl) addrEl.innerText = addressText.join(", ") || "स्थानिक रहिवासी";
+  if (item.flat) addressText.push(`(Flat: ${item.flat})`);
+  if (addrEl) addrEl.innerText = addressText.join(", ") || "Local Resident";
 
   if (modeEl) {
     modeEl.innerText = `${item.mode} (${item.status || 'RECEIVED'})`;
@@ -1722,7 +1719,7 @@ function populateStandaloneReceiptCard(item) {
     }
   }
 
-  if (volEl) volEl.innerText = item.volunteer || "अधिकृत कमिटी";
+  if (volEl) volEl.innerText = item.volunteer || "Authorized Committee";
   if (amtEl) amtEl.innerText = `₹${parseFloat(item.amount).toLocaleString("en-IN")}.00`;
   if (wordsEl) wordsEl.innerText = formatMarathiCurrencyWords(item.amount);
 
@@ -1730,16 +1727,8 @@ function populateStandaloneReceiptCard(item) {
   const qrBox = document.getElementById("receiptDocQrCode");
   if (qrBox) {
     qrBox.innerHTML = "";
-    let baseUrl = localStorage.getItem("utsav_live_url");
-    if (!baseUrl || baseUrl.trim() === "") {
-      if (window.location.protocol === "http:" || window.location.protocol === "https:") {
-        baseUrl = window.location.href.split("?")[0];
-      } else {
-        baseUrl = "https://utsav-ledger.vercel.app";
-      }
-    }
-    baseUrl = baseUrl.replace(/\/+$/, "");
-    const verifyUrl = `${baseUrl}?receipt=${item.receiptNo}`;
+    const baseUrl = getSafeLiveBaseUrl();
+    const verifyUrl = `${baseUrl}?receipt=${encodeURIComponent(item.receiptNo)}`;
 
     new QRCode(qrBox, {
       text: verifyUrl,
@@ -1757,7 +1746,7 @@ async function downloadOrPrintPdfReceipt() {
   if (typeof html2pdf !== "undefined" && card) {
     const opt = {
       margin: [6, 6, 6, 6],
-      filename: `पावती-${no}.pdf`,
+      filename: `Receipt-${no}.pdf`,
       image: { type: 'jpeg', quality: 0.98 },
       html2canvas: { scale: 2, useCORS: true, logging: false },
       jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
@@ -1775,7 +1764,7 @@ async function downloadOrPrintPdfReceipt() {
 function exitReceiptViewToApp() {
   // Security Lockdown: External donors visiting via WhatsApp link cannot access the dashboard
   if (isExternalDonorReceipt) {
-    alert("🔒 ही अधिकृत डिजिटल देणगी पावती आहे. मंडळाचा मुख्य डॅशबोर्ड व हिशोब केवळ अधिकृत कमिटीसाठी राखीव आहे.");
+    alert("🔒 This is an official digital donation receipt. The committee dashboard and ledger are reserved exclusively for authorized members.");
     return;
   }
 
@@ -1863,7 +1852,7 @@ function previewBillImage(e) {
       if (previewContainer) previewContainer.classList.remove("hidden");
     };
     img.onerror = function() {
-      alert("⚠️ अवैध फोटो फाइल. कृपया योग्य JPG किंवा PNG बिल फोटो निवडा.");
+      alert("⚠️ Invalid photo file. Please select a valid JPG or PNG bill photo.");
       uploadedBillDataUrl = "";
       if (e.target) e.target.value = "";
     };
@@ -1877,7 +1866,7 @@ function handleExpenseSubmit(e) {
 
   const activeVol = getActiveLoggedInVolunteer();
   if (!activeVol) {
-    alert("🔒 अनधिकृत कृती! खर्च नोंदवण्यासाठी कृपया आधी अधिकृत कार्यकर्ता किंवा ऍडमिन खात्याने लॉगिन करा.");
+    alert("🔒 Unauthorized action! Please sign in with an authorized Volunteer or Admin account to record expenses.");
     switchTab("donation");
     return;
   }
@@ -1896,15 +1885,15 @@ function handleExpenseSubmit(e) {
     const date = (dateEl && dateEl.value) ? dateEl.value : getLocalDateIso();
     const desc = descEl ? descEl.value.trim() : "";
 
-    // User-friendly Marathi validations
+    // User-friendly validations
     if (!vendor) {
-      alert("⚠️ कृपया दुकानदार / वेंडरचे नाव टाका!");
+      alert("⚠️ Please enter the Vendor / Shop name!");
       if (vendorEl) vendorEl.focus();
       return;
     }
 
     if (isNaN(amount) || amount <= 0) {
-      alert("⚠️ कृपया योग्य खर्च रक्कम (उदा. 500) टाका!");
+      alert("⚠️ Please enter a valid expense amount (e.g. 500)!");
       if (amountEl) amountEl.focus();
       return;
     }
@@ -1926,7 +1915,7 @@ function handleExpenseSubmit(e) {
     expenses.unshift(newExpense);
     saveExpenses(newExpense);
 
-    alert(`✅ खर्च नोंद यशस्वी झाली!\n\nदुकानदार/वेंडर: ${newExpense.vendor}\nरक्कम: ₹${newExpense.amount.toLocaleString("en-IN")}\nवर्गवारी: ${newExpense.category}`);
+    alert(`✅ Expense voucher recorded successfully!\n\nVendor: ${newExpense.vendor}\nAmount: ₹${newExpense.amount.toLocaleString("en-IN")}\nCategory: ${newExpense.category}`);
     
     const form = document.getElementById("expenseForm");
     if (form) form.reset();
@@ -1942,7 +1931,7 @@ function handleExpenseSubmit(e) {
     }
   } catch (err) {
     console.error("Expense submit exception:", err);
-    alert("⚠️ खर्च नोंद करताना त्रुटी आली: " + err.message);
+    alert("⚠️ Error recording expense: " + err.message);
   }
 }
 
@@ -1992,7 +1981,7 @@ function updateLiveStats() {
 
   // Progress Bar
   const pct = currentBudget > 0 ? Math.min(100, Math.round((totalCollected / currentBudget) * 100)) : 0;
-  document.getElementById("publicProgressPct").innerText = `${pct}% (टार्गेट: ${formatInr(currentBudget)})`;
+  document.getElementById("publicProgressPct").innerText = `${pct}% (Target: ${formatInr(currentBudget)})`;
   document.getElementById("publicProgressBar").style.width = `${pct}%`;
 
   // Update public volunteers team tally on dashboard
@@ -2011,10 +2000,10 @@ function renderPublicDonorWall() {
     (c.status === "RECEIVED" || c.status === "PENDING_VERIFY")
   );
 
-  if (countBadge) countBadge.innerText = `${optInDonors.length} देणगीदार`;
+  if (countBadge) countBadge.innerText = `${optInDonors.length} Donors`;
 
   if (optInDonors.length === 0) {
-    grid.innerHTML = `<div class="col-span-full py-4 text-center text-slate-400 text-xs italic">पावती भरताना 'नाव दाखवण्यास संमती' निवडलेल्या देणगीदारांची नामावली येथे सन्मानाने दिसेल.</div>`;
+    grid.innerHTML = `<div class="col-span-full py-4 text-center text-slate-400 text-xs italic">Donors who opt in to display their names while issuing receipts will be honoured here.</div>`;
     return;
   }
 
@@ -2032,14 +2021,14 @@ function renderPublicDonorWall() {
 }
 
 const EXPENSE_CATEGORY_CONFIG = [
-  { key: "Mandap & Stage", label: "मंडप व स्टेज व्यवस्था", ratio: 0.25, aliases: ["मंडप व डेकोरेशन"] },
-  { key: "Prasad & Annadanam", label: "प्रसाद व अन्नदान", ratio: 0.20, aliases: ["प्रसाद व वाटप"] },
-  { key: "Sound & DJ System", label: "साउंड व DJ सिस्टीम", ratio: 0.15, aliases: ["साउंड व लाईटिंग"] },
-  { key: "Decoration & Lighting", label: "रोषणाई व सजावट", ratio: 0.125, aliases: ["ध्वज व भगवे झेंडे"] },
-  { key: "Statue & Pujan Items", label: "मूर्ती पूजन व साहित्य", ratio: 0.075, aliases: [] },
-  { key: "Cultural & Powada", label: "शाहिरी, पोवाडा व वाद्य", ratio: 0.075, aliases: ["पोवाडे व व्याख्यान"] },
-  { key: "Police & Govt Permissions", label: "परवानग्या व शासकीय शुल्क", ratio: 0.05, aliases: [] },
-  { key: "Miscellaneous", label: "इतर किरकोळ खर्च", ratio: 0.075, aliases: ["इतर संकीर्ण"] }
+  { key: "Mandap & Stage", label: "Mandap & Stage Setup", ratio: 0.25, aliases: ["\u092e\u0902\u0921\u092a \u0935 \u0921\u0947\u0915\u094b\u0930\u0947\u0936\u0928"] },
+  { key: "Prasad & Annadanam", label: "Prasad & Annadanam", ratio: 0.20, aliases: ["\u092a\u094d\u0930\u0938\u093e\u0926 \u0935 \u0935\u093e\u091f\u092a"] },
+  { key: "Sound & DJ System", label: "Sound & DJ System", ratio: 0.15, aliases: ["\u0938\u093e\u0909\u0902\u0921 \u0935 \u0932\u093e\u0908\u091f\u093f\u0902\u0917"] },
+  { key: "Decoration & Lighting", label: "Decoration & Lighting", ratio: 0.125, aliases: ["\u0927\u094d\u0935\u091c \u0935 \u092d\u0917\u0935\u0947 \u091d\u0947\u0902\u0921\u0947"] },
+  { key: "Statue & Pujan Items", label: "Statue & Pujan Items", ratio: 0.075, aliases: [] },
+  { key: "Cultural & Powada", label: "Cultural, Powada & Dhol", ratio: 0.075, aliases: ["\u092a\u094b\u0935\u093e\u0921\u0947 \u0935 \u0935\u094d\u092f\u093e\u0916\u094d\u092f\u093e\u0928"] },
+  { key: "Police & Govt Permissions", label: "Permissions & Govt Fees", ratio: 0.05, aliases: [] },
+  { key: "Miscellaneous", label: "Miscellaneous Expenses", ratio: 0.075, aliases: ["\u0907\u0924\u0930 \u0938\u0902\u0915\u0940\u0930\u094d\u0923"] }
 ];
 
 function normalizeExpenseCategoryKey(rawCategory) {
@@ -2058,7 +2047,7 @@ function renderCategoryBudgetWatch() {
   const targetBudget = getTargetBudget();
   const targetLabel = document.getElementById("expenseBudgetTargetLabel");
   if (targetLabel) {
-    targetLabel.innerText = `टार्गेट: ₹${targetBudget.toLocaleString("en-IN")}`;
+    targetLabel.innerText = `Target: ₹${targetBudget.toLocaleString("en-IN")}`;
   }
 
   const spentByCategory = {};
@@ -2077,7 +2066,7 @@ function renderCategoryBudgetWatch() {
     const barColor = isOverLimit ? "bg-rose-600" : (isNearLimit ? "bg-amber-500" : "bg-bhagwa-500");
     const textColor = isOverLimit ? "text-rose-700 font-bold" : (isNearLimit ? "text-amber-700 font-semibold" : "text-slate-600");
     const badgeHtml = isOverLimit
-      ? `<span class="ml-1 text-[9px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">मर्यादा ओलांडली!</span>`
+      ? `<span class="ml-1 text-[9px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">Over Limit!</span>`
       : "";
 
     return `
@@ -2113,7 +2102,7 @@ function renderCollectionsTable(filterQuery = "") {
   });
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400">कोणतीही नोंद सापडली नाही.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-400">No entries found.</td></tr>`;
     return;
   }
 
@@ -2122,19 +2111,19 @@ function renderCollectionsTable(filterQuery = "") {
     let verifyActionBtns = "";
 
     if (c.status === "PLEDGED") {
-      statusBadge = `<span class="bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full font-bold text-[10px]">⏳ नंतर देणार</span>`;
+      statusBadge = `<span class="bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full font-bold text-[10px]">⏳ Pledged</span>`;
     } else if (c.status === "PENDING_VERIFY") {
-      statusBadge = `<span class="bg-amber-50 text-amber-900 px-2 py-0.5 rounded-full font-bold text-[10px] border border-amber-300">🟡 बँक पडताळणी बाकी</span>`;
+      statusBadge = `<span class="bg-amber-50 text-amber-900 px-2 py-0.5 rounded-full font-bold text-[10px] border border-amber-300">🟡 Bank Verify Pending</span>`;
       verifyActionBtns = `
-        <button onclick="adminVerifyUtr('${escapeHtml(c.id)}')" class="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-1.5 py-0.5 rounded font-bold ml-1 shadow-xs" title="बँक SMS तपासून खात्री करा">✓ खात्री</button>
-        <button onclick="adminRejectFakeUtr('${escapeHtml(c.id)}')" class="text-[10px] bg-rose-600 hover:bg-rose-700 text-white px-1.5 py-0.5 rounded font-bold ml-0.5 shadow-xs" title="बनावट असल्यास पावती रद्द करा">❌ फेक</button>
+        <button type="button" data-action="verify-utr" data-id="${escapeHtml(c.id)}" class="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-1.5 py-0.5 rounded font-bold ml-1 shadow-xs" title="Verify payment against bank statement">✓ Verify</button>
+        <button type="button" data-action="reject-utr" data-id="${escapeHtml(c.id)}" class="text-[10px] bg-rose-600 hover:bg-rose-700 text-white px-1.5 py-0.5 rounded font-bold ml-0.5 shadow-xs" title="Cancel receipt if UTR is fake/uncredited">❌ Fake</button>
       `;
     } else if (c.status === "CANCELLED_FAKE") {
-      statusBadge = `<span class="bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full font-bold text-[10px] line-through border border-rose-300" title="${escapeHtml(c.cancelledReason || '')}">❌ रद्द/बनावट</span>`;
+      statusBadge = `<span class="bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full font-bold text-[10px] line-through border border-rose-300" title="${escapeHtml(c.cancelledReason || '')}">❌ Cancelled / Fake</span>`;
     } else if (c.status === "CANCELLED") {
-      statusBadge = `<span class="bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full font-bold text-[10px] line-through border border-slate-300" title="${escapeHtml(c.cancelledReason || '')}">🚫 रद्द (Cancelled)</span>`;
+      statusBadge = `<span class="bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full font-bold text-[10px] line-through border border-slate-300" title="${escapeHtml(c.cancelledReason || '')}">🚫 Cancelled</span>`;
     } else {
-      statusBadge = `<span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold text-[10px]">🟢 ✓ सत्यापित</span>`;
+      statusBadge = `<span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold text-[10px]">🟢 ✓ Verified</span>`;
     }
 
     const utrInfo = (c.mode === "UPI" && c.transactionRef)
@@ -2154,23 +2143,23 @@ function renderCollectionsTable(filterQuery = "") {
         <span class="font-bold text-slate-900 block font-mono text-[11px]">${escapeHtml(dPart)}</span>
         ${tPart ? `<span class="text-[10px] text-slate-500 font-semibold block">${escapeHtml(tPart)}</span>` : ''}
       </td>
-      <td class="p-3 font-semibold text-slate-800">${escapeHtml(c.donorName)}<br><span class="text-[10px] text-slate-400">${escapeHtml(c.phone)}</span></td>
+      <td class="p-3 font-semibold text-slate-800">${escapeHtml(c.donorName)}${c.phone ? `<br><span class="text-[10px] text-slate-400">${escapeHtml(c.phone)}</span>` : ""}</td>
       <td class="p-3">${escapeHtml(c.society)} (${escapeHtml(c.wing)} - ${escapeHtml(c.flat)})</td>
       <td class="p-3 font-bold ${(c.status === 'CANCELLED_FAKE' || c.status === 'CANCELLED') ? 'line-through text-slate-400' : (c.status === 'PLEDGED' ? 'text-amber-600' : 'text-emerald-700')}">₹${c.amount.toLocaleString("en-IN")}</td>
       <td class="p-3 font-mono">${escapeHtml(c.mode)}${utrInfo}</td>
       <td class="p-3">${statusBadge}</td>
       <td class="p-3 text-slate-500">${escapeHtml(c.volunteer)}</td>
       <td class="p-3 whitespace-nowrap">
-        <button onclick="viewReceiptDirectly('${escapeHtml(c.id)}')" class="text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-2 py-1 rounded font-semibold" title="पावती प्रिव्ह्यू व प्रिंट">
-          📜 पावती
+        <button type="button" data-action="view-receipt" data-id="${escapeHtml(c.id)}" class="text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-2 py-1 rounded font-semibold" title="Preview & print receipt">
+          📜 Receipt
         </button>
-        ${c.status === 'PLEDGED' ? `<button onclick="sendFollowUpReminder('${escapeHtml(c.id)}')" class="text-[11px] bg-amber-500 hover:bg-amber-600 text-white font-bold px-2 py-1 rounded ml-1 shadow-2xs" title="स्मरणपत्र (WhatsApp Reminder) पाठवा">🔔 फॉलो-अप</button>` : ''}
-        <button onclick="resendWhatsApp('${escapeHtml(c.id)}')" class="text-[11px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-2 py-1 rounded ml-1 font-semibold" title="डोनरला WhatsApp वर पाठवा">
+        ${c.status === 'PLEDGED' ? `<button type="button" data-action="follow-up" data-id="${escapeHtml(c.id)}" class="text-[11px] bg-amber-500 hover:bg-amber-600 text-white font-bold px-2 py-1 rounded ml-1 shadow-2xs" title="Send WhatsApp pledge reminder">🔔 Follow-Up</button>` : ''}
+        <button type="button" data-action="resend-wa" data-id="${escapeHtml(c.id)}" class="text-[11px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-2 py-1 rounded ml-1 font-semibold" title="Send receipt to donor on WhatsApp">
           💬 WhatsApp
         </button>
         ${verifyActionBtns}
-        <button onclick="cancelCollectionWithReason('${escapeHtml(c.id)}')" class="text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 rounded ml-1 font-bold shadow-2xs" title="फक्त खजिनदार/ऍडमिन: पावती कारणासह रद्द करा">
-          🚫 रद्द करा
+        <button type="button" data-action="cancel-receipt" data-id="${escapeHtml(c.id)}" class="text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 rounded ml-1 font-bold shadow-2xs" title="Treasurer/Admin Only: Cancel receipt with reason">
+          🚫 Cancel
         </button>
       </td>
     `;
@@ -2183,13 +2172,13 @@ async function adminVerifyUtr(id) {
   if (!item) return;
 
   if (!isCurrentUserAdminOrTreasurer()) {
-    alert("🔒 फक्त मुख्य ऍडमिन किंवा खजिनदार (Treasurer) लॉगिन आवश्यक आहे! कृपया ऍडमिन खात्याने लॉगिन करा.");
+    alert("🔒 Chief Admin or Treasurer login is required! Please sign in with an authorized account.");
     promptAdminPin();
     return;
   }
 
   if (!supabaseClient) {
-    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    alert("⚠️ Cloud database (Supabase) is not connected.");
     return;
   }
 
@@ -2200,17 +2189,17 @@ async function adminVerifyUtr(id) {
   });
 
   if (error) {
-    alert("🚨 सर्व्हर पडताळणी त्रुटी: " + error.message);
+    alert("🚨 Server verification error: " + error.message);
     return;
   }
 
   item.status = "RECEIVED";
-  item.verifiedBy = currentAuthProfile?.name || "खजिनदार";
+  item.verifiedBy = currentAuthProfile?.name || "Treasurer";
   item.verifiedAt = new Date().toISOString();
   localStorage.setItem("utsav_collections", JSON.stringify(collections));
   updateLiveStats();
   renderCollectionsTable();
-  alert(`✓ पावती क्र. ${item.receiptNo} (UTR: ${item.transactionRef}) अधिकृतपणे बँकेत तपासून सत्यापित (Verified) झाली!`);
+  alert(`✓ Receipt No. ${item.receiptNo} (UTR: ${item.transactionRef}) has been verified against the bank statement!`);
 }
 
 async function adminRejectFakeUtr(id) {
@@ -2218,17 +2207,17 @@ async function adminRejectFakeUtr(id) {
   if (!item) return;
 
   if (!isCurrentUserAdminOrTreasurer()) {
-    alert("🔒 फक्त मुख्य ऍडमिन किंवा खजिनदार (Treasurer) लॉगिन आवश्यक आहे! कृपया ऍडमिन खात्याने लॉगिन करा.");
+    alert("🔒 Chief Admin or Treasurer login is required! Please sign in with an authorized account.");
     promptAdminPin();
     return;
   }
 
   if (!supabaseClient) {
-    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    alert("⚠️ Cloud database (Supabase) is not connected.");
     return;
   }
 
-  const reason = prompt("पावती रद्द करण्याचे कारण टाका (उदा. बँकेत UTR आला नाही / बनावट स्क्रीनशॉट):", "बँक खात्यात रक्कम जमा नाही (बनावट UTR)");
+  const reason = prompt("Enter reason for cancelling receipt (e.g. UTR not found in bank / fake screenshot):", "Amount not credited in bank statement (Fake UTR)");
   if (!reason) return;
 
   const { error } = await supabaseClient.rpc("admin_verify_utr_rpc", {
@@ -2238,18 +2227,18 @@ async function adminRejectFakeUtr(id) {
   });
 
   if (error) {
-    alert("🚨 सर्व्हर त्रुटी: " + error.message);
+    alert("🚨 Server error: " + error.message);
     return;
   }
 
   item.status = "CANCELLED_FAKE";
   item.cancelledReason = reason.trim();
-  item.cancelledBy = currentAuthProfile?.name || "खजिनदार";
+  item.cancelledBy = currentAuthProfile?.name || "Treasurer";
   item.cancelledAt = new Date().toISOString();
   localStorage.setItem("utsav_collections", JSON.stringify(collections));
   updateLiveStats();
   renderCollectionsTable();
-  alert(`❌ बनावट UTR पावती रद्द केली गेली! हिशोबातून ₹${item.amount} रक्कम वजा झाली व ऑडिट लॉग सेव्ह झाला.`);
+  alert(`❌ Fake UTR receipt cancelled! ₹${item.amount} has been deducted from totals and logged to the audit trail.`);
 }
 
 function filterCollections() {
@@ -2275,12 +2264,12 @@ function toggleFollowUpFilter() {
 function sendFollowUpReminder(id) {
   const item = collections.find(c => c.id === id);
   if (!item || !item.phone) {
-    alert("⚠️ डोनरचा फोन नंबर उपलब्ध नाही!");
+    alert("⚠️ Donor phone number is not available!");
     return;
   }
 
   if (!isAuthorizedToShareReceipt()) {
-    alert("🔒 अनधिकृत कृती! फॉलो-अप मेसेज पाठवण्यासाठी कृपया आधी अधिकृत कार्यकर्ता किंवा ऍडमिन खात्याने लॉगिन करा.");
+    alert("🔒 Unauthorized action! Please sign in with an authorized Volunteer or Admin account to send follow-up reminders.");
     switchTab("donation");
     return;
   }
@@ -2289,20 +2278,20 @@ function sendFollowUpReminder(id) {
   const upiId = getActiveUpiId();
   const upiPayUrl = upiId ? `upi://pay?pa=${upiId}&pn=${encodeURIComponent(getCleanUpiPayeeName())}&am=${item.amount}&cu=INR&tn=ShivJayanti2027` : "";
 
-  let msg = `🚩 *जय शिवराय! सादर सस्नेह नमस्कार* 🚩\n\n` +
-    `*शिवाजी राजे संघटना — १९ फेब्रुवारी शिवजयंती महोत्सव २०२७*\n\n` +
-    `आदरणीय *${item.donorName}* जी,\n` +
-    `आपण शिवजयंती महोत्सवासाठी *₹${item.amount.toLocaleString("en-IN")}* ची वर्गणी देण्याचे नम्रपणे निश्चित केले होते (पावती क्र. *${item.receiptNo}*).\n\n`;
+  let msg = `🚩 *Jai Shivray! Warm Greetings* 🚩\n\n` +
+    `*Shivaji Raje Sanghatana — 19 February Shiv Jayanti Mahotsav 2027*\n\n` +
+    `Respected *${item.donorName}*,\n` +
+    `This is a polite reminder regarding your pledge of *₹${item.amount.toLocaleString("en-IN")}* for the Shiv Jayanti Mahotsav (Receipt No. *${item.receiptNo}*).\n\n`;
 
   if (upiId) {
-    msg += `आपण खालील अधिकृत UPI द्वारे घरबसल्या वर्गणी पाठवू शकता:\n` +
+    msg += `You can conveniently send your contribution online via our official UPI below:\n` +
       `💳 *UPI ID:* \`${upiId}\`\n\n` +
-      `थेट UPI पेमेंट लिंक:\n${upiPayUrl}\n\n`;
+      `Direct UPI Payment Link:\n${upiPayUrl}\n\n`;
   }
 
-  msg += `पेमेंट झाल्यावर कृपया आलेला १२-अंकी UTR नंबर आम्हाला कळवावा, जेणेकरून आपली अधिकृत डिजिटल पावती त्वरित पाठवण्यात येईल.\n\n` +
-    `॥ जय भवानी । जय शिवाजी ॥\n` +
-    `*शिवाजी राजे संघटना उत्सव समिती*`;
+  msg += `After completing payment, please share the 12-digit UTR number with us so we can immediately issue your official verified digital receipt.\n\n` +
+    `|| Jai Bhavani | Jai Shivaji ||\n` +
+    `*Shivaji Raje Sanghatana Festival Committee*`;
 
   const encodedMsg = encodeURIComponent(msg);
   const ua = navigator.userAgent || "";
@@ -2316,7 +2305,7 @@ function sendFollowUpReminder(id) {
   if (isMobile) {
     window.location.href = nativeWhatsAppUri;
   } else {
-    window.open(`https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`, "_blank");
+    window.open(`https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`, "_blank", "noopener,noreferrer");
   }
 }
 
@@ -2326,17 +2315,17 @@ function renderExpensesTable() {
   tbody.innerHTML = "";
   
   const countEl = document.getElementById("expenseCountText");
-  if (countEl) countEl.innerText = `${expenses.length} नोंदी`;
+  if (countEl) countEl.innerText = `${expenses.length} entries`;
 
   if (expenses.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="text-center py-6 text-slate-400">अद्याप कोणताही खर्च नोंदवलेला नाही.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="text-center py-6 text-slate-400">No expenses recorded yet.</td></tr>`;
     return;
   }
 
   expenses.forEach(e => {
     const billBtn = e.billUrl 
-      ? `<button onclick="viewBillByExpenseId('${escapeHtml(e.id)}')" class="text-bhagwa-600 underline font-semibold cursor-pointer">बिल पाहा</button>`
-      : `<span class="text-slate-400">फोटो नाही</span>`;
+      ? `<button type="button" data-action="view-bill" data-id="${escapeHtml(e.id)}" class="text-bhagwa-600 underline font-semibold cursor-pointer">View Bill</button>`
+      : `<span class="text-slate-400">No photo</span>`;
 
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-50 transition";
@@ -2347,8 +2336,8 @@ function renderExpensesTable() {
       <td class="p-2.5 font-bold text-rose-700">₹${(e.amount || 0).toLocaleString("en-IN")}</td>
       <td class="p-2.5 whitespace-nowrap">
         ${billBtn}
-        <button onclick="deleteExpense('${escapeHtml(e.id)}')" class="text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 rounded ml-2 font-bold shadow-2xs" title="फक्त ऍडमिनसाठी: खर्च नोंद हटवा">
-          🔒 हटवा
+        <button type="button" data-action="delete-expense" data-id="${escapeHtml(e.id)}" class="text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 rounded ml-2 font-bold shadow-2xs" title="Admin Only: Delete expense record">
+          🔒 Delete
         </button>
       </td>
     `;
@@ -2361,14 +2350,14 @@ function viewBillByExpenseId(expId) {
   if (item && item.billUrl) {
     showBillModal(item.billUrl);
   } else {
-    alert("या खर्चाचे बिल फोटो जोडलेले नाही.");
+    alert("No bill photo is attached to this expense.");
   }
 }
 
 function showBillModal(imgUrl) {
   const safeUrl = sanitizeSafeUrl(imgUrl, true);
   if (!safeUrl) {
-    alert("⚠️ अवैध बिल इमेज लिंक!");
+    alert("⚠️ Invalid bill image link!");
     return;
   }
   const modal = document.getElementById("galleryLightboxModal");
@@ -2398,7 +2387,7 @@ function viewReceiptDirectly(id) {
   const prevDonorEl = document.getElementById("prevDonorName");
   if (prevDonorEl) prevDonorEl.innerText = item.donorName;
   const prevAddrEl = document.getElementById("prevAddress");
-  if (prevAddrEl) prevAddrEl.innerText = `${item.wing}, ${item.society} (फ्लॅट: ${item.flat})`;
+  if (prevAddrEl) prevAddrEl.innerText = `${item.wing}, ${item.society} (Flat: ${item.flat})`;
   const prevModeEl = document.getElementById("prevPaymentMode");
   if (prevModeEl) prevModeEl.innerText = `${item.mode} (${item.status})`;
   const prevAmtEl = document.getElementById("prevAmount");
@@ -2616,14 +2605,14 @@ async function promptAdminPin() {
   }
 
   if (_adminBootstrapMode) {
-    if (modalDesc) modalDesc.innerHTML = "⚠️ <strong>प्रथमच ऍडमिन सेटअप:</strong> अद्याप कोणताही ऍडमिन नोंदणीकृत नाही. तुमचा <strong>Email ID व पासवर्ड</strong> वापरून मुख्य ऍडमिन खाते तयार करा.";
-    if (modalLabel) modalLabel.innerText = "नवीन ऍडमिन पासवर्ड (किमान ६ अक्षरे):";
-    if (modalBtn) modalBtn.innerText = "मुख्य ऍडमिन सेट करा";
+    if (modalDesc) modalDesc.innerHTML = "⚠️ <strong>First-Time Admin Setup:</strong> No admin is registered yet. Create the Chief Admin account using your <strong>Email ID and password</strong>.";
+    if (modalLabel) modalLabel.innerText = "New Admin Password (min 6 chars):";
+    if (modalBtn) modalBtn.innerText = "Setup Chief Admin";
     if (setupNameBox) setupNameBox.classList.remove("hidden");
   } else {
-    if (modalDesc) modalDesc.innerHTML = "UPI खाते किंवा सिस्टीम सेटिंग्ज बदलण्यासाठी मुख्य ऍडमिनचा नोंदणीकृत <strong>Email ID व Password</strong> आवश्यक आहे.";
-    if (modalLabel) modalLabel.innerText = "ऍडमिन पासवर्ड:";
-    if (modalBtn) modalBtn.innerText = "लॉग-इन करा";
+    if (modalDesc) modalDesc.innerHTML = "The Chief Admin's registered <strong>Email ID and Password</strong> are required to change UPI bank accounts or system settings.";
+    if (modalLabel) modalLabel.innerText = "Admin Password:";
+    if (modalBtn) modalBtn.innerText = "Sign In";
     if (setupNameBox) setupNameBox.classList.add("hidden");
   }
 
@@ -2658,12 +2647,12 @@ async function handleAdminPinSubmit(e) {
   };
 
   if (lockState.locked) {
-    showErr(`⏳ अनेक चुकीच्या प्रयत्नांमुळे लॉगिन तात्पुरते लॉक आहे. कृपया ${lockState.remainingSec} सेकंदांनी पुन्हा प्रयत्न करा.`);
+    showErr(`⏳ Login is temporarily locked due to too many failed attempts. Please try again in ${lockState.remainingSec} seconds.`);
     return;
   }
 
   if (!supabaseClient || !supabaseClient.auth) {
-    showErr("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    showErr("⚠️ Cloud database (Supabase) is not connected.");
     return;
   }
 
@@ -2676,18 +2665,18 @@ async function handleAdminPinSubmit(e) {
   const password = pinInput ? pinInput.value.trim() : "";
 
   if (!email || !email.includes("@")) {
-    showErr("⚠️ कृपया वैध ऍडमिन Email ID प्रविष्ट करा!");
+    showErr("⚠️ Please enter a valid Admin Email ID!");
     return;
   }
   if (!password || password.length < 6) {
-    showErr("⚠️ पासवर्ड किमान ६ अक्षरी असावा!");
+    showErr("⚠️ Password must be at least 6 characters!");
     return;
   }
 
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.dataset.origText = submitBtn.innerText;
-    submitBtn.innerText = "तपासत आहे...";
+    submitBtn.innerText = "Verifying...";
   }
 
   try {
@@ -2698,7 +2687,7 @@ async function handleAdminPinSubmit(e) {
       if (!signInErr && signInData?.user) {
         authUser = signInData.user;
       } else {
-        const fullName = (nameInput ? nameInput.value.trim() : "") || "मुख्य ऍडमिन";
+        const fullName = (nameInput ? nameInput.value.trim() : "") || "Chief Admin";
         const redirectUrl = getSafeAuthRedirectUrl();
         const { data: signUpData, error: signUpErr } = await supabaseClient.auth.signUp({
           email,
@@ -2709,28 +2698,28 @@ async function handleAdminPinSubmit(e) {
           }
         });
         if (signUpErr) {
-          showErr("⚠️ ऍडमिन खाते तयार करताना त्रुटी: " + signUpErr.message);
+          showErr("⚠️ Error creating Admin account: " + signUpErr.message);
           return;
         }
         authUser = signUpData?.user || null;
         if (Array.isArray(authUser?.identities) && authUser.identities.length === 0) {
-          showErr("⚠️ हा ईमेल Supabase Auth मध्ये आधीच आहे, त्यामुळे नवीन कन्फर्मेशन ईमेल पाठवली गेली नाही. कृपया खरा पासवर्ड टाका किंवा Supabase Dashboard → Authentication → Users मधून Confirm/Password अपडेट करा.");
+          showErr("⚠️ This email already exists in Supabase Auth, so no new confirmation email was sent. Please enter the existing password or update/confirm the user in Supabase Dashboard → Authentication → Users.");
           return;
         }
         if (!signUpData?.session) {
-          showErr("✉️ तुमच्या ईमेलवर कन्फर्मेशन लिंक पाठवली आहे! ईमेल कन्फर्म करून पुन्हा लॉगिन करा (न आल्यास Supabase Dashboard → Authentication → Users मध्ये Confirm User करा).");
+          showErr("✉️ A confirmation link has been sent to your email! Please confirm your email and sign in again (or confirm the user in Supabase Dashboard → Authentication → Users).");
           return;
         }
       }
 
       if (authUser) {
-        const fullName = (nameInput ? nameInput.value.trim() : "") || "मुख्य ऍडमिन";
+        const fullName = (nameInput ? nameInput.value.trim() : "") || "Chief Admin";
         const { error: bsErr } = await supabaseClient.rpc("bootstrap_first_admin_rpc", {
           p_full_name: fullName,
           p_phone: ""
         });
         if (bsErr) {
-          showErr("⚠️ ऍडमिन सेटअप त्रुटी: " + bsErr.message);
+          showErr("⚠️ Admin setup error: " + bsErr.message);
           return;
         }
       }
@@ -2742,8 +2731,8 @@ async function handleAdminPinSubmit(e) {
       if (authErr || !authRes?.user) {
         const failState = recordAuthFailure("admin");
         showErr(failState.lockedUntil
-          ? "🔒 सलग ५ चुकीचे प्रयत्न! कृपया २ मिनिटांनी पुन्हा प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा."
-          : "चुकीचा ऍडमिन ईमेल किंवा पासवर्ड!");
+          ? "🔒 5 consecutive failed attempts! Please wait 2 minutes or use 'Forgot Password?'."
+          : "Incorrect Admin email or password!");
         return;
       }
     }
@@ -2751,7 +2740,7 @@ async function handleAdminPinSubmit(e) {
     const profile = await refreshAuthSessionProfile();
     if (!profile || profile.role !== "ADMIN") {
       recordAuthFailure("admin");
-      showErr("🚨 अनधिकृत प्रवेश! हा ईमेल मुख्य ऍडमिन (ADMIN) म्हणून नोंदणीकृत नाही.");
+      showErr("🚨 Unauthorized access! This email is not registered as Chief Admin (ADMIN).");
       return;
     }
 
@@ -2761,7 +2750,7 @@ async function handleAdminPinSubmit(e) {
     closeAdminPinModal();
     openConfigModal();
   } catch (ex) {
-    showErr("⚠️ लॉगिन त्रुटी: " + (ex.message || "कृपया पुन्हा प्रयत्न करा."));
+    showErr("⚠️ Sign-in error: " + (ex.message || "Please try again."));
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
@@ -2770,14 +2759,27 @@ async function handleAdminPinSubmit(e) {
   }
 }
 
+function clearCachedSessionStorage() {
+  try {
+    ["utsav_collections", "utsav_expenses", "utsav_volunteers", "utsav_audit_logs"].forEach(k => {
+      localStorage.removeItem(k);
+    });
+  } catch (e) {}
+  collections = [];
+  expenses = [];
+  volunteers = [];
+}
+
 async function logoutAdmin() {
   if (supabaseClient && supabaseClient.auth) {
     try { await supabaseClient.auth.signOut(); } catch (e) {}
   }
   currentAuthProfile = null;
+  clearCachedSessionStorage();
   checkVolunteerAuthUI();
   closeConfigModal();
-  alert("✓ आपण सुरक्षितपणे लॉगआउट झाला आहात.");
+  await loadFromSupabase();
+  alert("✓ You have been signed out safely.");
 }
 
 function switchAdminTab(subTab) {
@@ -2805,17 +2807,17 @@ function openConfigModal() {
   }
 
   // Populate Org Details
-  document.getElementById("orgNameInput").value = localStorage.getItem("utsav_org_name") || "शिवाजी राजे संघटना";
-  document.getElementById("eventBadgeInput").value = localStorage.getItem("utsav_event_badge") || "19 Feb उत्सव";
-  document.getElementById("eventSubtitleInput").value = localStorage.getItem("utsav_event_subtitle") || "छत्रपती शिवाजी महाराज जयंती महोत्सव (19 फेब्रुवारी)";
+  document.getElementById("orgNameInput").value = localStorage.getItem("utsav_org_name") || "Shivaji Raje Sanghatana";
+  document.getElementById("eventBadgeInput").value = localStorage.getItem("utsav_event_badge") || "19 Feb Utsav";
+  document.getElementById("eventSubtitleInput").value = localStorage.getItem("utsav_event_subtitle") || "Chhatrapati Shivaji Maharaj Jayanti Mahotsav (19 February)";
 
   // Populate Budget & UPI
   document.getElementById("targetBudgetInput").value = getTargetBudget();
   document.getElementById("liveUrlInput").value = localStorage.getItem("utsav_live_url") || "";
   document.getElementById("upiIdInput").value = getActiveUpiId();
-  document.getElementById("upiNameInput").value = localStorage.getItem("utsav_upi_name") || "शिवाजी राजे संघटना";
-  document.getElementById("supabaseUrlInput").value = localStorage.getItem("utsav_sb_url") || DEFAULT_SUPABASE_URL;
-  document.getElementById("supabaseKeyInput").value = localStorage.getItem("utsav_sb_key") || DEFAULT_SUPABASE_KEY;
+  document.getElementById("upiNameInput").value = localStorage.getItem("utsav_upi_name") || "Shivaji Raje Sanghatana";
+  document.getElementById("supabaseUrlInput").value = DEFAULT_SUPABASE_URL;
+  document.getElementById("supabaseKeyInput").value = DEFAULT_SUPABASE_KEY;
   if (document.getElementById("adminEmailInput")) {
     document.getElementById("adminEmailInput").value = currentAuthProfile?.email || localStorage.getItem("utsav_admin_email") || "";
   }
@@ -2845,7 +2847,7 @@ function renderAdminVolunteersTable() {
   if (countBadge) countBadge.innerText = volunteers.length;
 
   if (volunteers.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-slate-400">कोणताही कार्यकर्ता जोडलेला नाही. वरून नवीन जोडा.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-slate-400">No volunteers added yet. Add a volunteer above.</td></tr>`;
     return;
   }
 
@@ -2867,8 +2869,8 @@ function renderAdminVolunteersTable() {
         : `<span class="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded border border-emerald-200">VOLUNTEER</span>`);
 
     const authStatusBadge = v.authBound
-      ? `<span class="text-[10px] font-semibold text-emerald-700">✓ Email Auth सक्रिय</span>`
-      : `<span class="text-[10px] font-semibold text-amber-700">⏳ First OTP Login बाकी</span>`;
+      ? `<span class="text-[10px] font-semibold text-emerald-700">✓ Email Auth Active</span>`
+      : `<span class="text-[10px] font-semibold text-amber-700">⏳ First OTP Login Pending</span>`;
 
     const safeId = escapeHtml(v.id);
     const isSelf = currentAuthProfile && currentAuthProfile.id === v.id;
@@ -2894,8 +2896,8 @@ function renderAdminVolunteersTable() {
       <td class="p-2.5 font-bold text-emerald-700">₹${volunteerTotal.toLocaleString("en-IN")}</td>
       <td class="p-2.5 text-center">
         ${isSelf
-          ? `<span class="text-[10px] text-slate-400 font-semibold">सक्रिय खाते</span>`
-          : `<button onclick="deleteVolunteer('${safeId}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded text-[11px]" title="कार्यकर्ता यादीतून हटवा">हटवा</button>`}
+          ? `<span class="text-[10px] text-slate-400 font-semibold">Active Account</span>`
+          : `<button type="button" data-action="delete-volunteer" data-id="${safeId}" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded text-[11px]" title="Remove volunteer from committee list">Remove</button>`}
       </td>
     `;
     tbody.appendChild(tr);
@@ -2917,7 +2919,7 @@ function previewVolunteerPhoto(e) {
   reader.onload = function(event) {
     const safeUrl = sanitizeSafeUrl(event.target.result, true);
     if (!safeUrl) {
-      alert("⚠️ अवैध फोटो फाइल!");
+      alert("⚠️ Invalid photo file!");
       return;
     }
     tempVolunteerPhotoUrl = safeUrl;
@@ -2931,7 +2933,7 @@ function previewVolunteerPhoto(e) {
 
 async function addNewVolunteer() {
   if (!isCurrentUserAdmin()) {
-    alert("🚨 फक्त मुख्य ऍडमिन नवीन कार्यकर्ता जोडू शकतात!");
+    alert("🚨 Only Chief Admin can add new volunteers!");
     promptAdminPin();
     return;
   }
@@ -2944,7 +2946,7 @@ async function addNewVolunteer() {
   const role = roleEl ? roleEl.value : "VOLUNTEER";
 
   if (!name || !phone || !email || !email.includes("@")) {
-    alert("⚠️ कृपया कार्यकर्त्याचे नाव, फोन नंबर आणि वैध Email ID प्रविष्ट करा (Supabase Auth लॉगिनसाठी Email आवश्यक आहे)!");
+    alert("⚠️ Please enter the volunteer's name, phone number, and a valid Email ID (Email is required for Supabase Auth login)!");
     return;
   }
 
@@ -2960,7 +2962,7 @@ async function addNewVolunteer() {
 
   const synced = await syncVolunteerToSupabase(newVol);
   if (!synced) {
-    alert("⚠️ डेटाबेसमध्ये कार्यकर्ता जतन करताना त्रुटी आली! कृपया तुम्ही ADMIN खात्याने लॉगिन आहात का ते तपासा.");
+    alert("⚠️ Error saving volunteer to database! Please verify you are signed in with an ADMIN account.");
     return;
   }
 
@@ -2981,29 +2983,29 @@ async function addNewVolunteer() {
   if (previewBox) previewBox.classList.add("hidden");
   tempVolunteerPhotoUrl = "";
 
-  alert(`✓ नवीन ${role} '${name}' (${email}) यशस्वीरीत्या जोडला गेला!\n\nआता हे कार्यकर्ते 'पासवर्ड विसरलात / First-Time OTP' वापरून त्यांच्या ईमेलवर पासवर्ड सेट करून लॉगिन करू शकतात.`);
+  alert(`✓ New ${role} '${name}' (${email}) added successfully!\n\nThey can now set their password and sign in via 'Set Password / Forgot? (Email OTP)'.`);
 }
 
 async function deleteVolunteer(id) {
   if (!isCurrentUserAdmin()) {
-    alert("🚨 फक्त मुख्य ऍडमिन कार्यकर्त्याला काढू शकतात!");
+    alert("🚨 Only Chief Admin can remove volunteers!");
     promptAdminPin();
     return;
   }
 
   if (currentAuthProfile && currentAuthProfile.id === id) {
-    alert("⚠️ तुम्ही स्वतःचे सक्रिय ऍडमिन खाते हटवू शकत नाही!");
+    alert("⚠️ You cannot delete your own active Admin account!");
     return;
   }
 
   const vol = volunteers.find(v => v.id === id);
   if (!vol) return;
 
-  if (confirm(`तुम्हाला '${vol.name}' या कार्यकर्त्याला कमिटी यादीतून कायमचे काढायचे आहे का?`)) {
+  if (confirm(`Are you sure you want to permanently remove '${vol.name}' from the committee list?`)) {
     if (supabaseClient) {
       const { error } = await supabaseClient.from("volunteers_simple").delete().eq("id", id);
       if (error) {
-        alert("🚨 सर्व्हर त्रुटी: " + error.message);
+        alert("🚨 Server error: " + error.message);
         return;
       }
     }
@@ -3013,7 +3015,7 @@ async function deleteVolunteer(id) {
     populateVolunteerDropdown();
     renderAdminVolunteersTable();
     renderPublicVolunteers();
-    alert(`✓ कार्यकर्ता '${vol.name}' कमिटी यादीतून काढला.`);
+    alert(`✓ Volunteer '${vol.name}' removed from the committee list.`);
   }
 }
 
@@ -3036,7 +3038,7 @@ function checkVolunteerAuthUI() {
     if (loginContainer) loginContainer.classList.add("hidden");
     if (activeContainer) activeContainer.classList.remove("hidden");
     if (nameEl) nameEl.innerText = activeVol.name;
-    if (areaEl) areaEl.innerText = `${activeVol.role || "VOLUNTEER"} • ${activeVol.area || "मुख्य कमिटी"}`;
+    if (areaEl) areaEl.innerText = `${activeVol.role || "VOLUNTEER"} • ${activeVol.area || "Main Committee"}`;
     if (prevVolEl) prevVolEl.innerText = activeVol.name;
     populateVolunteerDropdown();
   } else {
@@ -3061,12 +3063,12 @@ async function handleVolunteerLogin(e) {
 
   const lockState = getAuthLockState("volunteer");
   if (lockState.locked) {
-    showVolErr(`🔒 अनेक चुकीच्या प्रयत्नांमुळे लॉगिन तात्पुरते लॉक आहे. कृपया ${lockState.remainingSec} सेकंदांनी प्रयत्न करा किंवा 'पासवर्ड विसरलात?' वापरा.`);
+    showVolErr(`🔒 Login is temporarily locked due to too many failed attempts. Please try again in ${lockState.remainingSec} seconds or use 'Forgot Password?'.`);
     return;
   }
 
   if (!supabaseClient || !supabaseClient.auth) {
-    showVolErr("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    showVolErr("⚠️ Cloud database (Supabase) is not connected.");
     return;
   }
 
@@ -3078,14 +3080,14 @@ async function handleVolunteerLogin(e) {
   const password = codeInput ? codeInput.value.trim() : "";
 
   if (!email || !email.includes("@") || !password) {
-    showVolErr("कृपया तुमचा नोंदणीकृत Email ID आणि पासवर्ड दोन्ही प्रविष्ट करा!");
+    showVolErr("Please enter both your registered Email ID and password!");
     return;
   }
 
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.dataset.origHtml = submitBtn.innerHTML;
-    submitBtn.innerText = "पडताळणी सुरू आहे...";
+    submitBtn.innerText = "Verifying...";
   }
 
   try {
@@ -3097,15 +3099,15 @@ async function handleVolunteerLogin(e) {
     if (authErr || !authData?.user) {
       const failState = recordAuthFailure("volunteer");
       showVolErr(failState.lockedUntil
-        ? "🔒 सलग ५ चुकीचे प्रयत्न! लॉगिन २ मिनिटांसाठी लॉक केले आहे. 'पासवर्ड विसरलात?' वापरून Email OTP ने रीसेट करा."
-        : "ईमेल किंवा पासवर्ड चुकीचा आहे! (पहिल्यांदाच लॉगिन करत असल्यास 'Email OTP ने पासवर्ड सेट करा' वापरा)");
+        ? "🔒 5 consecutive failed attempts! Login locked for 2 minutes. Reset via 'Forgot Password? (Email OTP)'."
+        : "Incorrect email or password! (For first-time login, use 'Set Password via Email OTP')");
       return;
     }
 
     const profile = await refreshAuthSessionProfile();
     if (!profile) {
       await supabaseClient.auth.signOut();
-      showVolErr("🚨 हा ईमेल सक्रिय कमिटी यादीत नोंदणीकृत नाही किंवा खाते निष्क्रिय आहे. ऍडमिनशी संपर्क साधा.");
+      showVolErr("🚨 This email is not registered in the active committee list or the account is inactive. Please contact Admin.");
       return;
     }
 
@@ -3115,9 +3117,9 @@ async function handleVolunteerLogin(e) {
     if (codeInput) codeInput.value = "";
 
     await loadFromSupabase();
-    alert(`🚩 स्वागत आहे, ${profile.name} (${profile.role})!\nआपण अधिकृत पावती फाडण्यासाठी यशस्वीरीत्या लॉगिन झाला आहात.`);
+    alert(`🚩 Welcome, ${profile.name} (${profile.role})!\nYou are signed in and authorized to issue receipts.`);
   } catch (ex) {
-    showVolErr("⚠️ लॉगिन त्रुटी: " + (ex.message || ""));
+    showVolErr("⚠️ Sign-in error: " + (ex.message || ""));
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
@@ -3128,12 +3130,13 @@ async function handleVolunteerLogin(e) {
 
 async function logoutVolunteer() {
   const activeVol = getActiveLoggedInVolunteer();
-  const name = activeVol ? activeVol.name : "कार्यकर्ता";
-  if (confirm(`${name}, आपण खरोखर लॉगआउट करू इच्छिता का?`)) {
+  const name = activeVol ? activeVol.name : "Volunteer";
+  if (confirm(`${name}, are you sure you want to sign out?`)) {
     if (supabaseClient && supabaseClient.auth) {
       try { await supabaseClient.auth.signOut(); } catch (e) {}
     }
     currentAuthProfile = null;
+    clearCachedSessionStorage();
     checkVolunteerAuthUI();
     await loadFromSupabase();
   }
@@ -3147,7 +3150,7 @@ function toggleVolLoginPasswordVisibility() {
 
 async function saveAdminSettings() {
   if (!isCurrentUserAdmin()) {
-    alert("🚨 फक्त मुख्य ऍडमिन सेटिंग्ज बदलू शकतात!");
+    alert("🚨 Only Chief Admin can modify settings!");
     promptAdminPin();
     return;
   }
@@ -3166,24 +3169,24 @@ async function saveAdminSettings() {
   const confirmPin = document.getElementById("confirmAdminPinInput").value.trim();
 
   if (adminEmail && !adminEmail.includes("@")) {
-    alert("⚠️ कृपया वैध ऍडमिन ईमेल आयडी टाका!");
+    alert("⚠️ Please enter a valid Admin Email ID!");
     return;
   }
 
   // Handle Admin Supabase Auth Password update if requested
   if (newPin) {
     if (newPin !== confirmPin) {
-      alert("⚠️ नवीन पासवर्ड आणि कन्फर्म पासवर्ड जुळत नाहीत!");
+      alert("⚠️ New password and confirm password do not match!");
       return;
     }
     if (newPin.length < 6) {
-      alert("⚠️ सुरक्षेसाठी पासवर्ड किमान ६ अक्षरी असावा!");
+      alert("⚠️ For security, password must be at least 6 characters!");
       return;
     }
     if (supabaseClient && supabaseClient.auth) {
       const { error: pwdErr } = await supabaseClient.auth.updateUser({ password: newPin });
       if (pwdErr) {
-        alert("⚠️ पासवर्ड अपडेट त्रुटी: " + pwdErr.message);
+        alert("⚠️ Password update error: " + pwdErr.message);
         return;
       }
     }
@@ -3193,14 +3196,15 @@ async function saveAdminSettings() {
   if (orgName) localStorage.setItem("utsav_org_name", orgName);
   if (eventBadge) localStorage.setItem("utsav_event_badge", eventBadge);
   if (eventSubtitle) localStorage.setItem("utsav_event_subtitle", eventSubtitle);
-  if (liveUrl) localStorage.setItem("utsav_live_url", liveUrl);
+  const safeLiveUrl = liveUrl ? sanitizeSafeUrl(liveUrl, false) : "";
+  if (liveUrl && !safeLiveUrl) {
+    alert("⚠️ Please enter a valid https:// website URL!");
+    return;
+  }
+  if (safeLiveUrl) localStorage.setItem("utsav_live_url", safeLiveUrl);
   if (!isNaN(targetBudget) && targetBudget > 0) localStorage.setItem("utsav_target_budget", targetBudget);
   if (upiId) localStorage.setItem("utsav_upi_id", upiId);
   if (upiName) localStorage.setItem("utsav_upi_name", upiName);
-  if (url && key) {
-    localStorage.setItem("utsav_sb_url", url);
-    localStorage.setItem("utsav_sb_key", key);
-  }
 
   // Sync display settings to Supabase (RLS enforces is_admin())
   if (supabaseClient) {
@@ -3211,7 +3215,7 @@ async function saveAdminSettings() {
       { key: "event_badge", value: eventBadge },
       { key: "event_subtitle", value: eventSubtitle },
       { key: "target_budget", value: String(targetBudget || "") },
-      { key: "live_url", value: liveUrl },
+      { key: "live_url", value: safeLiveUrl },
       { key: "admin_email", value: adminEmail }
     ].filter(item => Boolean(item.value));
 
@@ -3222,7 +3226,7 @@ async function saveAdminSettings() {
         updated_at: new Date().toISOString()
       }, { onConflict: "key" });
       if (error) {
-        alert("⚠️ सेटिंग्ज सेव्ह त्रुटी (" + item.key + "): " + error.message);
+        alert("⚠️ Settings save error (" + item.key + "): " + error.message);
         return;
       }
     }
@@ -3236,7 +3240,7 @@ async function saveAdminSettings() {
 
   loadOrgBrandSettings();
   updateLiveStats();
-  alert("✓ सर्व ऍडमिन सेटिंग्ज यशस्वीरीत्या सेव्ह झाल्या आणि क्लाऊडवर सिंक झाल्या!");
+  alert("✓ All Admin settings saved and synced to the cloud!");
   closeConfigModal();
 }
 
@@ -3252,7 +3256,7 @@ function getAuditLogs() {
   }
 }
 
-function logAuditEvent(action, entityType, entityId, details, performedBy = "सदस्य") {
+function logAuditEvent(action, entityType, entityId, details, performedBy = "Member") {
   const actor = currentAuthProfile ? `${currentAuthProfile.name} (${currentAuthProfile.role})` : performedBy;
   const log = {
     id: "log-" + Date.now(),
@@ -3286,30 +3290,30 @@ async function cancelCollectionWithReason(id) {
   if (!item) return;
 
   if (!isCurrentUserAdminOrTreasurer()) {
-    alert("🚨 अनधिकृत कृती! पावती रद्द करण्याचा अधिकार फक्त मुख्य ऍडमिन किंवा खजिनदाराला आहे.");
+    alert("🚨 Unauthorized action! Only Chief Admin or Treasurer can cancel receipts.");
     promptAdminPin();
     return;
   }
 
   if (!supabaseClient) {
-    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    alert("⚠️ Cloud database (Supabase) is not connected.");
     return;
   }
 
-  const reason = prompt(`पावती क्र. ${item.receiptNo} रद्द करण्याचे कारण प्रविष्ट करा:\n(उदा. चुकीची रक्कम, डोनरची विनंती, दुबार नोंद)`, "तांत्रिक चूक / दुबार नोंद");
+  const reason = prompt(`Enter reason for cancelling Receipt No. ${item.receiptNo}:\n(e.g. Incorrect amount, Donor request, Duplicate entry)`, "Technical error / Duplicate entry");
   if (!reason) {
-    alert("⚠️ कारण प्रविष्ट न केल्यामुळे पावती रद्द केली नाही.");
+    alert("⚠️ Receipt was not cancelled because no reason was entered.");
     return;
   }
 
-  if (confirm(`⚠️ खात्री करा: पावती क्र. ${item.receiptNo} (${item.donorName} - ₹${item.amount}) कायमची रद्द करायची आहे का?\n\nही नोंद कलेक्शन यादीतून काढली जाईल व ऑडिट लॉगमध्ये जतन होईल.`)) {
+  if (confirm(`⚠️ Confirm: Permanently cancel Receipt No. ${item.receiptNo} (${item.donorName} - ₹${item.amount})?\n\nThis entry will be removed from collections and recorded in the audit log.`)) {
     const { error } = await supabaseClient.rpc("admin_cancel_collection_rpc", {
       p_id: id,
       p_reason: reason.trim()
     });
 
     if (error) {
-      alert("🚨 सर्व्हर त्रुटी: " + error.message);
+      alert("🚨 Server error: " + error.message);
       return;
     }
 
@@ -3322,7 +3326,7 @@ async function cancelCollectionWithReason(id) {
     renderCollectionsTable();
     await updateNextReceiptNumber();
 
-    alert(`✓ पावती क्र. ${item.receiptNo} (${item.donorName}) यशस्वीरीत्या रद्द करण्यात आली.`);
+    alert(`✓ Receipt No. ${item.receiptNo} (${item.donorName}) has been cancelled.`);
   }
 }
 
@@ -3335,20 +3339,20 @@ async function deleteExpense(id) {
   if (!item) return;
 
   if (!isCurrentUserAdmin()) {
-    alert("🚨 अनधिकृत कृती (Access Denied)!\n\nफक्त मुख्य ऍडमिन (ADMIN) खर्च नोंद डिलीट करू शकतात.");
+    alert("🚨 Access Denied!\n\nOnly Chief Admin (ADMIN) can delete expense records.");
     promptAdminPin();
     return;
   }
 
   if (!supabaseClient) {
-    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    alert("⚠️ Cloud database (Supabase) is not connected.");
     return;
   }
 
-  if (confirm(`⚠️ सावधान: खर्च नोंद (${item.vendor} - ₹${item.amount}) कायमस्वरूपी डिलीट करायची आहे का?`)) {
+  if (confirm(`⚠️ Warning: Permanently delete expense (${item.vendor} - ₹${item.amount})?`)) {
     const { error } = await supabaseClient.from("expenses_simple").delete().eq("id", id);
     if (error) {
-      alert("🚨 सर्व्हर त्रुटी: " + error.message);
+      alert("🚨 Server error: " + error.message);
       return;
     }
 
@@ -3358,26 +3362,26 @@ async function deleteExpense(id) {
     updateLiveStats();
     renderExpensesTable();
 
-    alert(`✓ खर्च नोंद यशस्वीरीत्या डिलीट केली गेली.`);
+    alert(`✓ Expense entry deleted successfully.`);
   }
 }
 
 async function confirmResetAllData() {
   if (!isCurrentUserAdmin()) {
-    alert("🚨 फक्त मुख्य ऍडमिन (ADMIN) डेटा रिसेट करू शकतात!");
+    alert("🚨 Only Chief Admin (ADMIN) can reset data!");
     promptAdminPin();
     return;
   }
 
   if (!supabaseClient) {
-    alert("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही.");
+    alert("⚠️ Cloud database (Supabase) is not connected.");
     return;
   }
 
-  if (confirm("⚠️ सावधान: सर्व जमा पावत्या आणि खर्चे डिलीट होऊन ₹0 ने नवीन सुरुवात होईल. तुम्ही खात्री करता का?")) {
+  if (confirm("⚠️ Warning: All collected receipts and expenses will be permanently deleted to restart fresh from ₹0. Are you sure?")) {
     const { error: rpcErr } = await supabaseClient.rpc("admin_reset_all_data_auth");
     if (rpcErr) {
-      alert("🚨 सर्व्हर डेटा रिसेट त्रुटी: " + rpcErr.message);
+      alert("🚨 Server data reset error: " + rpcErr.message);
       return;
     }
 
@@ -3397,7 +3401,7 @@ async function confirmResetAllData() {
     renderExpensesTable();
     updateNextReceiptNumber();
     closeConfigModal();
-    alert("✓ सर्व डेटा यशस्वीरीत्या साफ झाला! शिल्लक: ₹0. नवीन पावत्या SJ-2027-0001 ने सुरू होतील.");
+    alert("✓ All data cleared successfully! Balance: ₹0. New receipts will start from SJ-2027-0001.");
   }
 }
 
@@ -3405,51 +3409,32 @@ async function confirmResetAllData() {
 // 9. SUPABASE CLOUD SYNC FUNCTIONS
 // =============================================================================
 
-// Save Supabase keys and test connection
+// Verify connection to pinned Supabase project (reject arbitrary endpoint overrides)
 async function saveSupabaseConfig() {
-  let url = document.getElementById("supabaseUrlInput")?.value?.trim() || "";
-  let key = document.getElementById("supabaseKeyInput")?.value?.trim() || "";
-
-  // Remove trailing slashes and clean URL
-  url = url.replace(/\/+$/, "");
-
-  if (!url || !key) {
-    alert("⚠️ Supabase URL आणि Anon Key दोन्ही टाका!");
+  if (!isCurrentUserAdmin()) {
+    alert("🔒 Only Chief Admin can verify Supabase settings!");
     return;
   }
-  if (!url.startsWith("https://") || !url.includes(".supabase.co")) {
-    alert("⚠️ Supabase URL चुकीचा आहे!\nफॉर्मॅट असा असावा: https://abcdefgh.supabase.co");
+  let url = (document.getElementById("supabaseUrlInput")?.value?.trim() || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
+
+  if (url !== DEFAULT_SUPABASE_URL) {
+    alert("⚠️ For security, the Supabase URL is locked in code (" + DEFAULT_SUPABASE_URL + ").");
+    if (document.getElementById("supabaseUrlInput")) {
+      document.getElementById("supabaseUrlInput").value = DEFAULT_SUPABASE_URL;
+    }
     return;
   }
 
   try {
-    // Test connection
-    const testClient = supabase.createClient(url, key);
-    const { data, error } = await testClient.from("collections_simple").select("id").limit(1);
-
+    const { error } = await supabaseClient.from("expenses_simple").select("id").limit(1);
     if (error) {
-      alert("⚠️ कनेक्शन अयशस्वी (Failed)!\n\nतपशील: " + (error.message || JSON.stringify(error)) + "\n\nकृपया Supabase SQL Editor मध्ये टेबल तयार केले आहे का ते तपासा.");
+      alert("⚠️ Connection Failed!\n\nDetails: " + (error.message || JSON.stringify(error)));
       return;
     }
-
-    // Save to localStorage
-    localStorage.setItem("utsav_sb_url", url);
-    localStorage.setItem("utsav_sb_key", key);
-
-    // Activate client globally
-    supabaseClient = testClient;
     updateSupabaseBadge(true);
-
-    alert("✅ Supabase Cloud Database जोडले! आता सर्व data cloud मध्ये save होईल.\n\nआधीचा LocalStorage data cloud वर sync करायचा आहे का?");
-
-    // Offer to sync existing data
-    if (collections.length > 0 || expenses.length > 0) {
-      if (confirm(`${collections.length} पावत्या आणि ${expenses.length} खर्चे cloud वर sync करायचे?`)) {
-        await syncAllToSupabase();
-      }
-    }
+    alert("✅ Supabase Cloud Database connection is active and secure!");
   } catch (e) {
-    alert("⚠️ Supabase connect करताना error आला: " + e.message);
+    alert("⚠️ Error connecting to Supabase: " + e.message);
   }
 }
 
@@ -3579,8 +3564,12 @@ async function syncExpenseToSupabase(exp) {
 
 // Sync ALL existing LocalStorage data to Supabase
 async function syncAllToSupabase() {
+  if (!isCurrentUserAdmin()) {
+    alert("🔒 Only Chief Admin can perform Cloud Sync!");
+    return;
+  }
   if (!supabaseClient) {
-    alert("⚠️ Supabase connect नाही! Admin panel मधून keys टाका.");
+    alert("⚠️ Supabase is not connected! Check Admin panel configuration.");
     return;
   }
 
@@ -3599,7 +3588,7 @@ async function syncAllToSupabase() {
     if (ok) volOk++;
   }
 
-  alert(`✅ Sync पूर्ण!\n✓ ${colOk}/${collections.length} पावत्या cloud वर\n✓ ${expOk}/${expenses.length} खर्चे cloud वर\n✓ ${volOk}/${volunteers.length} कार्यकर्ते cloud वर`);
+  alert(`✅ Sync Complete!\n✓ ${colOk}/${collections.length} receipts synced to cloud\n✓ ${expOk}/${expenses.length} expenses synced to cloud\n✓ ${volOk}/${volunteers.length} volunteers synced to cloud`);
 }
 
 // Load data FROM Supabase (for multi-device sync)
@@ -3607,10 +3596,20 @@ async function loadFromSupabase() {
   if (!supabaseClient) return;
 
   try {
-    const { data: colData, error: colErr } = await supabaseClient
-      .from("collections_simple")
-      .select("*")
-      .order("receipt_no", { ascending: false });
+    let colData = null;
+    let colErr = null;
+    if (currentAuthProfile) {
+      const res = await supabaseClient
+        .from("collections_simple")
+        .select("*")
+        .order("receipt_no", { ascending: false });
+      colData = res.data;
+      colErr = res.error;
+    } else {
+      const res = await supabaseClient.rpc("get_public_collections_rpc");
+      colData = res.data;
+      colErr = res.error;
+    }
 
     const { data: expData, error: expErr } = await supabaseClient
       .from("expenses_simple")
@@ -3821,7 +3820,7 @@ async function loadFromSupabase() {
 }
 
 // =============================================================================
-// 10. EVENT GALLERY SYSTEM (उत्सव गॅलरी)
+// 10. EVENT GALLERY SYSTEM
 // =============================================================================
 const DEFAULT_GALLERY_PHOTOS = [];
 
@@ -3855,7 +3854,7 @@ function saveGallery(newItem = null) {
     if (newItem && newItem.id) {
       galleryItems = galleryItems.filter(item => item.id !== newItem.id);
     }
-    alert("⚠️ ब्राऊझर मेमरी (LocalStorage Quota) मर्यादा आली आहे!\nफोटो खूप मोठा असल्यामुळे सेव्ह करता आला नाही.\nकृपया फोटो कॉम्प्रॅस करा किंवा थेट URL लिंक वापरा.");
+    alert("⚠️ Browser storage (LocalStorage Quota) limit reached!\nThe photo is too large to save locally.\nPlease compress the photo or use a direct HTTPS URL link.");
     renderGallery();
     return false;
   }
@@ -3881,13 +3880,13 @@ function renderGallery(yearFilter = "ALL") {
 
   filtered.forEach(item => {
     const safeUrl = sanitizeSafeUrl(item.url, true) || "assets/img/shivneri.jpg";
-    const safeTitle = escapeHtml(item.title || "उत्सव छायाचित्र");
+    const safeTitle = escapeHtml(item.title || "Festival Photo");
     const safeYear = escapeHtml(item.year || "");
     const safeId = escapeHtml(item.id || "");
     const card = document.createElement("div");
     card.className = "card-3d tilt-3d reveal-3d is-revealed bg-white rounded-2xl border border-slate-200 overflow-hidden group flex flex-col justify-between";
     card.innerHTML = `
-      <div class="relative overflow-hidden aspect-video bg-slate-100 cursor-pointer" onclick="openGalleryLightboxById('${safeId}')">
+      <div class="relative overflow-hidden aspect-video bg-slate-100 cursor-pointer" data-action="open-gallery" data-id="${safeId}">
         <img src="${escapeHtml(safeUrl)}" alt="${safeTitle}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.src='assets/img/shivneri.jpg'">
         <span class="absolute top-2 left-2 bg-black/60 backdrop-blur-xs text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
           🚩 ${safeYear}
@@ -3899,8 +3898,8 @@ function renderGallery(yearFilter = "ALL") {
       <div class="p-3">
         <h4 class="text-xs font-bold text-slate-800 line-clamp-1">${safeTitle}</h4>
         <div class="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-          <span>${item.type === "VIDEO" ? "🎥 व्हिडिओ" : "📸 फोटो"}</span>
-          <button onclick="deleteGalleryItem('${safeId}')" class="text-rose-500 hover:text-rose-700 font-semibold p-1" title="काढून टाका">
+          <span>${item.type === "VIDEO" ? "🎥 Video" : "📸 Photo"}</span>
+          <button type="button" data-action="delete-gallery" data-id="${safeId}" class="text-rose-500 hover:text-rose-700 font-semibold p-1" title="Remove">
             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
           </button>
         </div>
@@ -3937,7 +3936,7 @@ function openGalleryLightbox(url, title, year) {
 
   img.src = sanitizeSafeUrl(decodedUrl, true) || "assets/img/shivneri.jpg";
   if (titleEl) titleEl.innerText = decodedTitle;
-  if (metaEl) metaEl.innerText = `🚩 शिवजयंती महोत्सव • वर्ष ${year || ""}`;
+  if (metaEl) metaEl.innerText = `🚩 Shiv Jayanti Mahotsav • Year ${year || ""}`;
 
   modal.classList.remove("hidden");
 }
@@ -3949,7 +3948,7 @@ function closeGalleryLightbox() {
 
 function openGalleryUploadModal() {
   if (!isCurrentUserAdmin()) {
-    alert("🔒 गॅलरीमध्ये फोटो जोडण्यासाठी फक्त मुख्य ऍडमिन लॉगिन आवश्यक आहे.");
+    alert("🔒 Chief Admin login is required to add photos to the gallery.");
     promptAdminPin();
     return;
   }
@@ -3970,7 +3969,7 @@ function submitGalleryItem() {
   const fileInput = document.getElementById("galFileInput");
 
   if (!title) {
-    alert("⚠️ कृपया फोटोचे शीर्षक किंवा नाव टाका!");
+    alert("⚠️ Please enter a title or caption for the photo!");
     return;
   }
 
@@ -4011,7 +4010,7 @@ function submitGalleryItem() {
         }
       };
       img.onerror = function() {
-        alert("⚠️ अवैध इमेज फाइल! कृपया JPG किंवा PNG फोटो निवडा.");
+        alert("⚠️ Invalid image file! Please select a JPG or PNG photo.");
       };
       img.src = readerEvent.target.result;
     };
@@ -4019,12 +4018,12 @@ function submitGalleryItem() {
   } else if (urlInput) {
     const safeUrlInput = sanitizeSafeUrl(urlInput, false);
     if (!safeUrlInput) {
-      alert("⚠️ कृपया फक्त सुरक्षित https:// फोटो लिंक टाका!");
+      alert("⚠️ Please enter a valid https:// photo URL!");
       return;
     }
     saveNewGalleryRecord(title, year, type, safeUrlInput);
   } else {
-    alert("⚠️ कृपया फोटोची लिंक (URL) टाका किंवा मोबाईल/कॉम्प्युटरवरून फोटो निवडा!");
+    alert("⚠️ Please enter a photo URL or choose a photo from your device!");
   }
 }
 
@@ -4049,26 +4048,80 @@ function saveNewGalleryRecord(title, year, type, url) {
   if (document.getElementById("galUrlInput")) document.getElementById("galUrlInput").value = "";
   if (document.getElementById("galFileInput")) document.getElementById("galFileInput").value = "";
 
-  alert("✅ फोटो गॅलरीमध्ये यशस्वीरीत्या जोडला गेला!");
+  alert("✅ Photo added to gallery successfully!");
 }
 
 function deleteGalleryItem(id) {
   if (!isCurrentUserAdmin()) {
-    alert("🔒 फोटो डिलीट करण्यासाठी फक्त मुख्य ऍडमिन लॉगिन आवश्यक आहे.");
+    alert("🔒 Chief Admin login is required to delete gallery photos.");
     promptAdminPin();
     return;
   }
 
-  if (confirm("हा फोटो गॅलरीतून कायमचा काढून टाकायचा का?")) {
+  if (confirm("Are you sure you want to permanently remove this photo from the gallery?")) {
     galleryItems = galleryItems.filter(item => item.id !== id);
     saveGallery();
-    alert("✓ फोटो यशस्वीरीत्या डिलीट झाला!");
+    alert("✓ Photo deleted successfully!");
   }
 }
 
 // -----------------------------------------------------------------------------
-// 10. 3D UI/UX DEPTH, SMOOTH SCROLLING & SCROLL-REVEAL CONTROLLER
+// 10. 3D UI/UX DEPTH, SMOOTH SCROLLING & DELEGATED EVENT LISTENERS
 // -----------------------------------------------------------------------------
+function bindDelegatedActionListeners() {
+  const colBody = document.getElementById("collectionTableBody");
+  if (colBody && !colBody.dataset.delegated) {
+    colBody.dataset.delegated = "1";
+    colBody.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      const id = btn.dataset.id;
+      const action = btn.dataset.action;
+      if (action === "view-receipt") viewReceiptDirectly(id);
+      else if (action === "follow-up") sendFollowUpReminder(id);
+      else if (action === "resend-wa") resendWhatsApp(id);
+      else if (action === "verify-utr") adminVerifyUtr(id);
+      else if (action === "reject-utr") adminRejectFakeUtr(id);
+      else if (action === "cancel-receipt") cancelCollectionWithReason(id);
+    });
+  }
+
+  const expBody = document.getElementById("expenseTableBody");
+  if (expBody && !expBody.dataset.delegated) {
+    expBody.dataset.delegated = "1";
+    expBody.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      const id = btn.dataset.id;
+      const action = btn.dataset.action;
+      if (action === "view-bill") viewBillByExpenseId(id);
+      else if (action === "delete-expense") deleteExpense(id);
+    });
+  }
+
+  const volBody = document.getElementById("adminVolunteerTableBody");
+  if (volBody && !volBody.dataset.delegated) {
+    volBody.dataset.delegated = "1";
+    volBody.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      if (btn.dataset.action === "delete-volunteer") deleteVolunteer(btn.dataset.id);
+    });
+  }
+
+  const galleryGrid = document.getElementById("galleryGrid");
+  if (galleryGrid && !galleryGrid.dataset.delegated) {
+    galleryGrid.dataset.delegated = "1";
+    galleryGrid.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-action]");
+      if (!el) return;
+      const id = el.dataset.id;
+      if (el.dataset.action === "delete-gallery") deleteGalleryItem(id);
+      else if (el.dataset.action === "open-gallery") openGalleryLightboxById(id);
+    });
+  }
+}
+
 let _scrollRevealObserver = null;
 
 function scrollToTopSmooth() {
@@ -4213,8 +4266,8 @@ function openForgotPasswordModal(role = "VOLUNTEER") {
 
   if (roleBadge) {
     roleBadge.innerText = _recoveryTargetRole === "ADMIN"
-      ? "ऍडमिन खात्याचा पासवर्ड/पिन रीसेट करण्यासाठी नोंदणीकृत ईमेलवर १५ मिनिटे वैध OTP/लिंक पाठवली जाईल."
-      : "कार्यकर्ता खात्याचा पासवर्ड/कोड रीसेट करण्यासाठी नोंदणीकृत ईमेलवर १५ मिनिटे वैध OTP/लिंक पाठवली जाईल.";
+      ? "An OTP / link valid for 15 minutes will be sent to the registered email to reset your Admin account password."
+      : "An OTP / link valid for 15 minutes will be sent to the registered email to reset your Volunteer account password.";
   }
   if (emailInput) {
     emailInput.value = _recoveryTargetRole === "ADMIN" ? (localStorage.getItem("utsav_admin_email") || "") : "";
@@ -4234,15 +4287,15 @@ async function sendRecoveryEmailOtp() {
   const email = (emailEl ? emailEl.value : "").trim().toLowerCase();
 
   if (!email || !email.includes("@")) {
-    setForgotStatusMsg("⚠️ कृपया वैध नोंदणीकृत ईमेल आयडी प्रविष्ट करा!", true);
+    setForgotStatusMsg("⚠️ Please enter a valid registered Email ID!", true);
     return;
   }
   if (!supabaseClient) {
-    setForgotStatusMsg("⚠️ क्लाउड डेटाबेस (Supabase) कनेक्टेड नाही. कृपया इंटरनेट किंवा Supabase सेटिंग्ज तपासा.", true);
+    setForgotStatusMsg("⚠️ Cloud database (Supabase) is not connected. Please check your internet connection or Supabase settings.", true);
     return;
   }
 
-  if (btn) { btn.disabled = true; btn.innerText = "पाठवत आहे..."; }
+  if (btn) { btn.disabled = true; btn.innerText = "Sending..."; }
 
   try {
     // Verify on server that email belongs to an active Admin or Volunteer before sending OTP
@@ -4255,7 +4308,7 @@ async function sendRecoveryEmailOtp() {
     } catch (e) {}
 
     if (!registeredRole) {
-      setForgotStatusMsg("⚠️ हा ईमेल आयडी ऍडमिन किंवा कार्यकर्ता यादीत नोंदणीकृत नाही! कृपया ऍडमिन पॅनेलमध्ये ईमेल जोडा.", true);
+      setForgotStatusMsg("⚠️ This Email ID is not registered in the Admin or Volunteer list! Please ask the Admin to add it first.", true);
       return;
     }
 
@@ -4281,17 +4334,17 @@ async function sendRecoveryEmailOtp() {
 
     if (error) {
       try { localStorage.removeItem("utsav_pending_pwd_recovery"); } catch (e) {}
-      setForgotStatusMsg("⚠️ ईमेल पाठवताना त्रुटी: " + error.message, true);
+      setForgotStatusMsg("⚠️ Error sending email: " + error.message, true);
       return;
     }
 
     const otpBox = document.getElementById("forgotOtpStepBox");
     if (otpBox) otpBox.classList.remove("hidden");
-    setForgotStatusMsg("✓ तुमच्या ईमेलवर लॉगिन / पासवर्ड रीसेट लिंक पाठवली आहे! ईमेल उघडून थेट त्या लिंकवर क्लिक करा (स्पॅम फोल्डरही तपासा).", false);
+    setForgotStatusMsg("✓ A login / password reset link has been sent to your email! Open your inbox and click the link directly (check Spam/Junk folder too).", false);
   } catch (err) {
-    setForgotStatusMsg("⚠️ त्रुटी: " + (err.message || "कृपया पुन्हा प्रयत्न करा."), true);
+    setForgotStatusMsg("⚠️ Error: " + (err.message || "Please try again."), true);
   } finally {
-    if (btn) { btn.disabled = false; btn.innerText = "OTP / लिंक पाठवा"; }
+    if (btn) { btn.disabled = false; btn.innerText = "Send OTP / Link"; }
   }
 }
 
@@ -4301,12 +4354,12 @@ async function verifyRecoveryEmailOtp() {
   const btn = document.getElementById("btnVerifyResetOtp");
 
   if (!email || !token || token.length < 6) {
-    setForgotStatusMsg("⚠️ कृपया ईमेलवर आलेला ६-अंकी OTP कोड प्रविष्ट करा!", true);
+    setForgotStatusMsg("⚠️ Please enter the 6-digit OTP code sent to your email!", true);
     return;
   }
   if (!supabaseClient) return;
 
-  if (btn) { btn.disabled = true; btn.innerText = "तपासत आहे..."; }
+  if (btn) { btn.disabled = true; btn.innerText = "Verifying..."; }
 
   try {
     let { data, error } = await supabaseClient.auth.verifyOtp({ email, token, type: "email" });
@@ -4315,7 +4368,7 @@ async function verifyRecoveryEmailOtp() {
     }
 
     if (error || !data?.user) {
-      setForgotStatusMsg("⚠️ चुकीचा किंवा कालबाह्य झालेला OTP कोड! कृपया पुन्हा नवीन OTP मागवा.", true);
+      setForgotStatusMsg("⚠️ Incorrect or expired OTP code! Please request a new OTP.", true);
       return;
     }
 
@@ -4323,9 +4376,9 @@ async function verifyRecoveryEmailOtp() {
     closeForgotPasswordModal();
     openSetNewPasswordModal(_recoveryVerifiedEmail, _recoveryTargetRole);
   } catch (err) {
-    setForgotStatusMsg("⚠️ OTP पडताळणी त्रुटी: " + (err.message || ""), true);
+    setForgotStatusMsg("⚠️ OTP verification error: " + (err.message || ""), true);
   } finally {
-    if (btn) { btn.disabled = false; btn.innerText = "OTP तपासा"; }
+    if (btn) { btn.disabled = false; btn.innerText = "Verify OTP"; }
   }
 }
 
@@ -4342,7 +4395,7 @@ function openSetNewPasswordModal(email = "", role = "") {
   if (p2) p2.value = "";
   if (errEl) errEl.classList.add("hidden");
   if (label && _recoveryVerifiedEmail) {
-    label.innerText = `ईमेल पडताळणी यशस्वी (${_recoveryVerifiedEmail})! कृपया नवीन पासवर्ड/पिन सेट करा.`;
+    label.innerText = `Email verified (${_recoveryVerifiedEmail})! Please set a new password.`;
   }
   if (modal) modal.classList.remove("hidden");
   lucide.createIcons();
@@ -4360,25 +4413,25 @@ async function submitNewRecoveredPassword(e) {
   };
 
   if (p1.length < 6) {
-    showErr("⚠️ सुरक्षेसाठी नवीन पासवर्ड/पिन किमान ६ अक्षरी किंवा ६ अंकी असावा!");
+    showErr("⚠️ For security, your new password must be at least 6 characters!");
     return;
   }
   if (p1 !== p2) {
-    showErr("⚠️ दोन्ही पासवर्ड जुळत नाहीत!");
+    showErr("⚠️ Both passwords do not match!");
     return;
   }
   if (!supabaseClient) {
-    showErr("⚠️ Supabase कनेक्शन उपलब्ध नाही.");
+    showErr("⚠️ Supabase connection is unavailable.");
     return;
   }
 
-  if (btn) { btn.disabled = true; btn.innerText = "सेव्ह करत आहे..."; }
+  if (btn) { btn.disabled = true; btn.innerText = "Saving..."; }
 
   try {
     // 1. Update official Supabase Auth password for this verified email session
     const { data: userRes, error: updErr } = await supabaseClient.auth.updateUser({ password: p1 });
     if (updErr) {
-      showErr("⚠️ पासवर्ड अपडेट त्रुटी: " + updErr.message);
+      showErr("⚠️ Password update error: " + updErr.message);
       return;
     }
 
@@ -4405,11 +4458,11 @@ async function submitNewRecoveredPassword(e) {
     const modal = document.getElementById("setNewPasswordModal");
     if (modal) modal.classList.add("hidden");
     try { localStorage.removeItem("utsav_pending_pwd_recovery"); } catch (e) {}
-    alert("✓ नवीन पासवर्ड यशस्वीरीत्या सेव्ह झाला! आता तुमचे खाते सुरक्षितपणे लॉगिन झाले आहे.");
+    alert("✓ New password saved successfully! Your account is now securely signed in.");
   } catch (err) {
-    showErr("⚠️ त्रुटी: " + (err.message || ""));
+    showErr("⚠️ Error: " + (err.message || ""));
   } finally {
-    if (btn) { btn.disabled = false; btn.innerText = "✓ नवीन पासवर्ड सेव्ह करा"; }
+    if (btn) { btn.disabled = false; btn.innerText = "✓ Save New Password"; }
   }
 }
 

@@ -1,12 +1,12 @@
 {
-  "name": "शिवाजी राजे संघटना — उत्सव लेजर",
-  "short_name": "उत्सव लेजर",
-  "description": "१९ फेब्रुवारी शिवजयंती महोत्सव २०२७ — पारदर्शक वर्गणी, डिजिटल पावती व खर्च हिशोब प्रणाली",
+  "name": "Shivaji Raje Sanghatana — Utsav Ledger",
+  "short_name": "Utsav Ledger",
+  "description": "19 February Shiv Jayanti Mahotsav 2027 — Transparent Donation Collection, Digital Receipts & Expense Accounting System",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#f6f2ea",
   "theme_color": "#3e160a",
-  "lang": "mr",
+  "lang": "en",
   "icons": [
     {
       "src": "favicon.svg",
